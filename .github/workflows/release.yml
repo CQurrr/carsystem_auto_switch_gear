@@ -1,0 +1,25 @@
+name: Build module zip
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell scripts
+        run: |
+          sh -n event.sh
+          sh -n uninstall.sh
+          sh -n build.sh
+      - name: Build module zip
+        run: sh build.sh carsystem_auto_switch_gear.zip
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carsystem_auto_switch_gear
+          path: carsystem_auto_switch_gear.zip

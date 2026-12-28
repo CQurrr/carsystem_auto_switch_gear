@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>车机自动切档</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6fa;
+    --card: #ffffff;
+    --text: #18202c;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --accent: #2563eb;
+    --on-accent: #ffffff;
+    --accent-soft: #eff4ff;
+    --good: #15803d;
+    --good-bg: #e8f7ee;
+    --bad: #b91c1c;
+    --bad-bg: #fdecec;
+    --shadow: 0 10px 30px rgba(15, 23, 42, .06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1217;
+      --card: #181c23;
+      --text: #eef2f7;
+      --muted: #9aa4b2;
+      --line: #2a313d;
+      --accent: #76a7ff;
+      --on-accent: #08111f;
+      --accent-soft: #1c2a42;
+      --good: #8ee0a6;
+      --good-bg: #173022;
+      --bad: #ff9a9a;
+      --bad-bg: #351b1f;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    padding: max(22px, env(safe-area-inset-top)) 18px max(28px, env(safe-area-inset-bottom));
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .title { margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: .01em; }
+  .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex: 0 0 auto;
+    padding: 7px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+    background: var(--card);
+  }
+  .status .dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; }
+  .status.connected { color: var(--good); border-color: transparent; background: var(--good-bg); }
+  .status.connected .dot { background: var(--good); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 18px;
+    box-shadow: var(--shadow);
+    margin-bottom: 14px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .label { color: var(--muted); font-size: 12.5px; letter-spacing: .02em; }
+  .badge {
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11px;
+  }
+  .current {
+    font-size: 46px;
+    line-height: 1.08;
+    font-weight: 760;
+    letter-spacing: .01em;
+    margin: 4px 0 8px;
+  }
+  .raw {
+    display: inline-block;
+    margin-top: 2px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .hint { margin: 11px 0 0; color: var(--muted); font-size: 12.5px; min-height: 19px; }
+  .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+  .option {
+    appearance: none;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: transparent;
+    color: var(--text);
+    padding: 13px 14px;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+    transition: border-color .16s ease, background .16s ease, transform .1s ease;
+  }
+  .option:active { transform: scale(.985); }
+  .option .name { display: block; font-size: 16px; font-weight: 680; }
+  .option .code { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .option[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .option[aria-pressed="true"] .code { color: inherit; opacity: .75; }
+  .note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+  .notice { min-height: 20px; margin: 8px 2px 0; color: var(--muted); font-size: 12.5px; }
+  .error {
+    display: none;
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--bad-bg);
+    color: var(--bad);
+    font-size: 12.5px;
+    border: 1px solid transparent;
+  }
+  .error.show { display: block; }
+  footer { color: var(--muted); font-size: 11.5px; line-height: 1.7; padding: 2px 2px 0; }
+  @media (max-width: 360px) {
+    body { padding-left: 14px; padding-right: 14px; }
+    .current { font-size: 40px; }
+    header { gap: 8px; }
+    .status { font-size: 11px; padding: 6px 9px; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1 class="title">车机自动切档</h1>
+        <p class="subtitle">Uperf · 连接车机时自动切换，断开后恢复</p>
+      </div>
+      <div id="status" class="status"><span class="dot"></span><span id="statusText">检查中</span></div>
+    </header>
+
+    <div id="error" class="error" role="alert"></div>
+
+    <section class="card" aria-labelledby="currentTitle">
+      <div class="card-head">
+        <span class="label" id="currentTitle">当前档位</span>
+        <span class="badge">只读</span>
+      </div>
+      <div id="currentLabel" class="current">读取中</div>
+      <span id="currentRaw" class="raw">—</span>
+      <p id="currentHint" class="hint">正在读取 Uperf 当前状态…</p>
+    </section>
+
+    <section class="card" aria-labelledby="carGearTitle">
+      <div class="card-head">
+        <span class="label" id="carGearTitle">连接车机时使用</span>
+        <span class="badge">四档可选</span>
+      </div>
+      <div class="options" role="group" aria-label="选择连接车机时的档位">
+        <button type="button" class="option" data-gear="powersave" aria-pressed="false">
+          <span class="name">省电</span><span class="code">powersave</span>
+        </button>
+        <button type="button" class="option" data-gear="balance" aria-pressed="false">
+          <span class="name">均衡</span><span class="code">balance</span>
+        </button>
+        <button type="button" class="option" data-gear="performance" aria-pressed="false">
+          <span class="name">性能</span><span class="code">performance</span>
+        </button>
+        <button type="button" class="option" data-gear="fast" aria-pressed="false">
+          <span class="name">极速</span><span class="code">fast</span>
+        </button>
+      </div>
+      <p id="applyHint" class="note">未连接时修改会在下次连接生效；连接中修改会立即生效。</p>
+      <div id="notice" class="notice" aria-live="polite"></div>
+    </section>
+
+    <footer>
+      当前档位实时读取自 Uperf 的 cur_powermode.txt，只读。<br>
+      连接期间由临时事件服务保持这里选择的档位；断开后恢复连接前档位，服务随即退出。
+    </footer>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STATE_DIR = "/data/adb/carsystem_auto_switch_gear";
+  var MODE_FILE = "/sdcard/Android/yc/uperf/cur_powermode.txt";
+
+  var GEARS = [
+    { id: "powersave", label: "省电" },
+    { id: "balance", label: "均衡" },
+    { id: "performance", label: "性能" },
+    { id: "fast", label: "极速" }
+  ];
+  var ALLOWED = {};
+  var LABELS = {};
+  GEARS.forEach(function (g) {
+    ALLOWED[g.id] = true;
+    LABELS[g.id] = g.label;
+  });
+  LABELS.auto = "自动";
+  LABELS.pedestal = "底座";
+  LABELS.crazy = "Crazy";
+
+  var selected = "performance";
+  var connected = false;
+  var busy = false;
+
+  function $(id) { return document.getElementById(id); }
+  function trim(v) { return String(v == null ? "" : v).trim(); }
+
+  function showError(message) {
+    var el = $("error");
+    if (!message) {
+      el.className = "error";
+      el.textContent = "";
+      return;
+    }
+    el.textContent = message;
+    el.className = "error show";
+  }
+
+  function setNotice(message) {
+    $("notice").textContent = message || "";
+  }
+
+  function toast(message) {
+    setNotice(message);
+    try {
+      if (window.ksu && typeof window.ksu.toast === "function") {
+        window.ksu.toast(message);
+      }
+    } catch (e) {}
+  }
+
+  function hasBridge() {
+    return !!(window.ksu && typeof window.ksu.exec === "function");
+  }
+
+  // KernelSU / KernelSU-Next / ReSukiSU family:
+  // current managers support synchronous ksu.exec(cmd) -> stdout string;
+  // older callback-style managers are handled as a fallback.
+  async function execShell(cmd) {
+    var k = window.ksu;
+    if (!k || typeof k.exec !== "function") {
+      throw new Error("没有检测到 root 管理器的 WebUI 桥接，请从模块的 WebUI 入口打开本页。");
+    }
+
+    var result;
+    try {
+      result = k.exec(cmd);
+    } catch (e) {
+      result = undefined;
+    }
+
+    if (typeof result === "string") return result;
+    if (result && typeof result.then === "function") {
+      var resolved = await result;
+      if (typeof resolved === "string") return resolved;
+      if (resolved && typeof resolved.stdout === "string") return resolved.stdout;
+    }
+    if (result && typeof result === "object" && typeof result.stdout === "string") {
+      return result.stdout;
+    }
+
+    return await new Promise(function (resolve, reject) {
+      var cb = "__car_gear_cb_" + Date.now() + "_" + Math.floor(Math.random() * 1000000);
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(new Error("执行命令超时"));
+      }, 3000);
+
+      function cleanup() {
+        clearTimeout(timer);
+        try { delete window[cb]; } catch (e) {}
+      }
+
+      window[cb] = function (errno, stdout, stderr) {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(typeof stdout === "string" ? stdout : "");
+      };
+
+      try {
+        try {
+          k.exec(cmd, "{}", cb);
+        } catch (e1) {
+          k.exec(cmd, cb);
+        }
+      } catch (e2) {
+        if (!done) {
+          done = true;
+          cleanup();
+          reject(e2);
+        }
+      }
+    });
+  }
+
+  async function readFile(path) {
+    var out = await execShell('cat "' + path + '" 2>/dev/null');
+    return trim(out);
+  }
+
+  function renderStatus() {
+    var status = $("status");
+    status.className = connected ? "status connected" : "status";
+    $("statusText").textContent = connected ? "车机已连接" : "车机未连接";
+  }
+
+  function renderOptions() {
+    var buttons = document.querySelectorAll(".option");
+    for (var i = 0; i < buttons.length; i++) {
+      var gear = buttons[i].getAttribute("data-gear");
+      buttons[i].setAttribute("aria-pressed", gear === selected ? "true" : "false");
+    }
+  }
+
+  async function refresh() {
+    if (busy || !hasBridge()) return;
+    busy = true;
+    try {
+      var modeRaw = await readFile(MODE_FILE);
+      var cfgRaw = await readFile(STATE_DIR + "/car_gear");
+      var activeRaw = await readFile(STATE_DIR + "/active");
+      var restoreRaw = await readFile(STATE_DIR + "/restore_gear");
+
+      if (ALLOWED[cfgRaw]) {
+        selected = cfgRaw;
+      } else if (!ALLOWED[selected]) {
+        selected = "performance";
+      }
+
+      connected = activeRaw === "1";
+
+      $("currentLabel").textContent = modeRaw ? (LABELS[modeRaw] || modeRaw) : "未知";
+      $("currentRaw").textContent = modeRaw || "—";
+
+      if (connected) {
+        var restoreLabel = restoreRaw ? (LABELS[restoreRaw] || restoreRaw) : "未知";
+        $("currentHint").textContent = "车机连接中 · 断开后恢复：" + restoreLabel;
+      } else {
+        $("currentHint").textContent = "车机未连接 · 断开后会保持当前档位";
+      }
+
+      $("applyHint").textContent = connected
+        ? "当前车机已连接：点选档位会立即生效。"
+        : "未连接时修改会在下次连接生效；连接中修改会立即生效。";
+
+      renderStatus();
+      renderOptions();
+      showError("");
+    } catch (e) {
+      showError(e && e.message ? e.message : String(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function chooseGear(gear) {
+    if (!ALLOWED[gear] || busy) return;
+    busy = true;
+    try {
+      var out = await execShell(
+        'mkdir -p "' + STATE_DIR + '" && echo \'' + gear + '\' > "' + STATE_DIR + '/car_gear" && echo OK'
+      );
+      if (trim(out).indexOf("OK") === -1) {
+        throw new Error("保存档位失败");
+      }
+
+      if (connected) {
+        var out2 = await execShell('echo \'' + gear + '\' > "' + MODE_FILE + '" && echo OK');
+        if (trim(out2).indexOf("OK") === -1) {
+          throw new Error("切换档位失败");
+        }
+      }
+
+      selected = gear;
+      renderOptions();
+      toast(connected ? ("已切换为" + LABELS[gear]) : ("已保存：" + LABELS[gear] + "（连接车机时生效）"));
+    } catch (e) {
+      showError(e && e.message ? e.message : String(e));
+    } finally {
+      busy = false;
+    }
+    refresh();
+  }
+
+  function init() {
+    var buttons = document.querySelectorAll(".option");
+    for (var i = 0; i < buttons.length; i++) {
+      (function (button) {
+        button.addEventListener("click", function () {
+          chooseGear(button.getAttribute("data-gear"));
+        });
+      })(buttons[i]);
+    }
+
+    if (!hasBridge()) {
+      $("currentLabel").textContent = "—";
+      $("currentRaw").textContent = "—";
+      $("currentHint").textContent = "请在 root 管理器的模块 WebUI 中打开本页";
+      $("statusText").textContent = "无桥接";
+      showError("没有检测到 root 管理器的 WebUI 桥接，请从模块的 WebUI 入口打开本页。");
+      return;
+    }
+
+    renderOptions();
+    refresh();
+    setInterval(refresh, 1500);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>

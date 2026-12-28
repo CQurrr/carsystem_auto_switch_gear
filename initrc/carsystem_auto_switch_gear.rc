@@ -1,0 +1,21 @@
+# 由 KernelSU 注入到 init.rc。
+# 不常驻：只有 USB 属性变化、开机完成或用户存储可用时才启动一次事件服务。
+service carsystem_usb_event /system/bin/sh /data/adb/modules/carsystem_auto_switch_gear/event.sh
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:ksu:s0
+    environment PATH /data/adb/ksu/bin:/system/bin:/system/xbin
+
+on property:sys.usb.state=*
+    start carsystem_usb_event
+
+on property:sys.usb.config=*
+    start carsystem_usb_event
+
+on property:sys.boot_completed=1
+    start carsystem_usb_event
+
+on property:sys.user.0.ce_available=true
+    start carsystem_usb_event
