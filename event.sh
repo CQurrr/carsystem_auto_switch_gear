@@ -20,15 +20,45 @@ LAST_NORMAL_FILE="$STATE_DIR/last_normal"
 LOCK_DIR="$STATE_DIR/event.lock"
 EVENT_PID_FILE="$STATE_DIR/event.pid"
 LOG_FILE="$STATE_DIR/event.log"
+SETTLE_TIMEOUT_FILE="$STATE_DIR/settle_timeout"
+DOORBELL_FILE="$STATE_DIR/doorbell"
+DOORBELL_LOG="$STATE_DIR/doorbell.log"
+DOORBELL_PREV_FILE="$STATE_DIR/doorbell.prev"
 
 ACTIVE=0
+WAITED=0
 
 mkdir -p "$STATE_DIR" 2>/dev/null
+
+# WebUI 可设置等待 CarLife 出现的时长（10~600 秒），默认保持 120 秒。
+SETTLE_CFG=""
+[ -r "$SETTLE_TIMEOUT_FILE" ] && IFS= read -r SETTLE_CFG < "$SETTLE_TIMEOUT_FILE"
+case "$SETTLE_CFG" in
+    ''|*[!0-9]*) ;;
+    *)
+        if [ "$SETTLE_CFG" -ge 10 ] && [ "$SETTLE_CFG" -le 600 ]; then
+            SETTLE_TIMEOUT="$SETTLE_CFG"
+        fi
+        ;;
+esac
 
 log_line() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE" 2>/dev/null
     if [ -f "$LOG_FILE" ]; then
-        tail -n 200 "$LOG_FILE" > "$LOG_FILE.tmp" 2>/dev/null && mv "$LOG_FILE.tmp" "$LOG_FILE" 2>/dev/null
+        LINES=$(wc -l < "$LOG_FILE" 2>/dev/null)
+        if [ "${LINES:-0}" -gt 220 ]; then
+            tail -n 200 "$LOG_FILE" > "$LOG_FILE.tmp" 2>/dev/null && mv "$LOG_FILE.tmp" "$LOG_FILE" 2>/dev/null
+        fi
+    fi
+}
+
+log_doorbell() {
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$DOORBELL_LOG" 2>/dev/null
+    if [ -f "$DOORBELL_LOG" ]; then
+        LINES=$(wc -l < "$DOORBELL_LOG" 2>/dev/null)
+        if [ "${LINES:-0}" -gt 30 ]; then
+            tail -n 20 "$DOORBELL_LOG" > "$DOORBELL_LOG.tmp" 2>/dev/null && mv "$DOORBELL_LOG.tmp" "$DOORBELL_LOG" 2>/dev/null
+        fi
     fi
 }
 
@@ -54,7 +84,12 @@ is_valid_restore_gear() {
 write_mode() {
     [ -n "$1" ] || return 1
     [ -d "${MODE_FILE%/*}" ] || return 1
-    printf '%s\n' "$1" > "$MODE_FILE" 2>/dev/null
+    TMP_FILE="${MODE_FILE}.car_gear.tmp.$$"
+    printf '%s\n' "$1" > "$TMP_FILE" 2>/dev/null || return 1
+    mv -f "$TMP_FILE" "$MODE_FILE" 2>/dev/null || {
+        rm -f "$TMP_FILE" 2>/dev/null
+        return 1
+    }
 }
 
 is_connected_now() {
@@ -79,7 +114,9 @@ restore_mode() {
             R=balance
         fi
     fi
-    write_mode "$R"
+    if ! write_mode "$R"; then
+        log_line "restore write failed: $R"
+    fi
     rm -f "$ACTIVE_FILE" 2>/dev/null
     printf '%s\n' "$R" > "$LAST_NORMAL_FILE" 2>/dev/null
     ACTIVE=0
@@ -102,7 +139,9 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     OLD_PID=""
     [ -r "$EVENT_PID_FILE" ] && IFS= read -r OLD_PID < "$EVENT_PID_FILE"
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-        exit 0
+        if tr '\000' ' ' < "/proc/$OLD_PID/cmdline" 2>/dev/null | grep -q 'event.sh'; then
+            exit 0
+        fi
     fi
     rm -rf "$LOCK_DIR" 2>/dev/null
     mkdir "$LOCK_DIR" 2>/dev/null || exit 0
@@ -140,6 +179,27 @@ fi
 
 log_line "event start: active=$ACTIVE boot=${BOOT_DONE:-?} usb_state=$(getprop sys.usb.state 2>/dev/null) usb_config=$(getprop sys.usb.config 2>/dev/null) car=$(is_connected_now && echo 1 || echo 0)"
 
+# 门铃诊断：记录唤醒瞬间的 USB 属性快照与较上次的变化，供实车连车后优化判读。
+CUR_STATE=$(getprop sys.usb.state 2>/dev/null)
+CUR_CONFIG=$(getprop sys.usb.config 2>/dev/null)
+PREV_SNAP=""
+[ -r "$DOORBELL_PREV_FILE" ] && IFS= read -r PREV_SNAP < "$DOORBELL_PREV_FILE"
+case "$PREV_SNAP" in
+    */*)
+        PREV_STATE="${PREV_SNAP%%/*}"
+        PREV_CONFIG="${PREV_SNAP#*/}"
+        CHANGED=""
+        [ "$CUR_STATE" != "$PREV_STATE" ] && CHANGED="sys.usb.state"
+        [ "$CUR_CONFIG" != "$PREV_CONFIG" ] && CHANGED="${CHANGED:+$CHANGED,}sys.usb.config"
+        [ -z "$CHANGED" ] && CHANGED="boot_or_other"
+        ;;
+    *)
+        CHANGED="init"
+        ;;
+esac
+printf '%s/%s\n' "$CUR_STATE" "$CUR_CONFIG" > "$DOORBELL_PREV_FILE" 2>/dev/null
+log_doorbell "WAKE changed=$CHANGED state=$CUR_STATE config=$CUR_CONFIG car=$(is_connected_now && echo 1 || echo 0)"
+
 if is_connected_now; then
     CONNECTED=1
 else
@@ -147,8 +207,9 @@ else
 fi
 
 if [ "$ACTIVE" -eq 1 ] && [ "$CONNECTED" -eq 0 ]; then
-    # 上次连接状态残留，但 CarLife 进程已不存在：先恢复。
+    # 上次连接状态残留，但 CarLife 进程已不存在：恢复后直接退出，等待下一次 USB 事件。
     restore_mode
+    exit 0
 fi
 
 if [ "$CONNECTED" -eq 0 ]; then
@@ -177,10 +238,11 @@ if [ "$CONNECTED" -eq 0 ]; then
 fi
 
 if [ "$ACTIVE" -eq 0 ]; then
-    read_line_file "$MODE_FILE"
+    # 优先使用非连接态启动时采样的 last_normal，避免等待窗口内 Scene 改写档位污染恢复值。
+    read_line_file "$LAST_NORMAL_FILE"
     RESTORE_TARGET="$VALUE"
     if ! is_valid_restore_gear "$RESTORE_TARGET"; then
-        read_line_file "$LAST_NORMAL_FILE"
+        read_line_file "$MODE_FILE"
         RESTORE_TARGET="$VALUE"
         if ! is_valid_restore_gear "$RESTORE_TARGET"; then
             RESTORE_TARGET=balance
@@ -190,8 +252,17 @@ if [ "$ACTIVE" -eq 0 ]; then
     printf '%s\n' "$RESTORE_TARGET" > "$RESTORE_FILE" 2>/dev/null
     printf '1\n' > "$ACTIVE_FILE" 2>/dev/null
     ACTIVE=1
+    if ! write_mode "$CAR_GEAR"; then
+        log_line "write mode failed, abort connect"
+        restore_mode
+        exit 1
+    fi
     log_line "car connected, save restore=$RESTORE_TARGET, set=$CAR_GEAR"
-    write_mode "$CAR_GEAR"
+    # 仅记录成功连接时的门铃证据；断开恢复保持原逻辑，不写门铃记录。
+    log_doorbell "CONNECTED changed=$CHANGED state=$CUR_STATE config=$CUR_CONFIG wait=${WAITED}s"
+    printf '%s | CONNECTED | state=%s config=%s | changed=%s | wait=%ss\n' \
+        "$(date '+%Y-%m-%d %H:%M:%S')" "$CUR_STATE" "$CUR_CONFIG" "$CHANGED" "$WAITED" \
+        > "$DOORBELL_FILE" 2>/dev/null
 fi
 
 CAR_TICKS=$(( (CAR_CHECK_INTERVAL + POLL_INTERVAL - 1) / POLL_INTERVAL ))

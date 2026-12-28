@@ -14,6 +14,9 @@
 - `webroot/index.html`
   - 刷新时的 4 次 `ksu.exec("cat ...")` 合并为 1 次命令调用，降低 root 桥接开销。
   - 增加 CarLife 进程状态字段用于提示 `active` 残留，新增「立即重检」与「查看最近事件日志」。
+- 实车门铃诊断与等待时间设置：
+  - `event.sh` 每次唤醒记录 `sys.usb.state` / `sys.usb.config` 快照及较上次的变化源到 `doorbell.log`；仅在成功确认车机连接时追加 `CONNECTED` 行并更新 `doorbell` 摘要（不检查断开），供下次真车实连后优化连接判读。
+  - WebUI 显示「最近成功连接的门铃」与最近 3 条门铃唤醒记录；新增「车机确认等待时间」设置项（默认 120 秒，范围 10–600 秒，保存到 `settle_timeout`）。
 - 仓库规范化：README 精简，实机验证资料移至 `docs/VERIFICATION.md`；提供 `build.sh` 与 GitHub Actions 构建校验。
 
 ## v1.0

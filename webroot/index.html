@@ -140,6 +140,41 @@
   .option[aria-pressed="true"] .code { color: inherit; opacity: .75; }
   .note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
   .notice { min-height: 20px; margin: 8px 2px 0; color: var(--muted); font-size: 12.5px; }
+  .small-btn {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    padding: 4px 12px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  .sub-label { display: block; margin: 14px 0 4px; color: var(--muted); font-size: 12.5px; }
+  .timeout-controls { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .num-input {
+    width: 108px;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+  }
+  .log {
+    margin: 10px 0 0;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--text);
+    font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 220px;
+    overflow: auto;
+  }
   .error {
     display: none;
     margin: 0 0 14px;
@@ -203,6 +238,29 @@
       </div>
       <p id="applyHint" class="note">未连接时修改会在下次连接生效；连接中修改会立即生效。</p>
       <div id="notice" class="notice" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="diagTitle">
+      <div class="card-head">
+        <span class="label" id="diagTitle">门铃与连接诊断</span>
+        <button type="button" id="recheckBtn" class="small-btn">立即重检</button>
+      </div>
+      <span class="sub-label">最近成功连接的门铃</span>
+      <pre id="doorbellText" class="log">暂无成功连接记录</pre>
+      <span class="sub-label">门铃唤醒记录（最近 3 条）</span>
+      <pre id="doorbellLogText" class="log">暂无唤醒记录</pre>
+      <div class="timeout-row">
+        <label class="sub-label" for="timeoutInput">车机确认等待时间（秒）</label>
+        <div class="timeout-controls">
+          <input id="timeoutInput" class="num-input" type="number" min="10" max="600" step="1" value="120">
+          <button type="button" id="saveTimeoutBtn" class="small-btn">保存</button>
+        </div>
+        <p class="note">默认 120 秒，范围 10–600；仅影响 USB 事件后等待 CarLife 进程出现的时长。</p>
+      </div>
+      <details id="logDetails">
+        <summary class="summary">查看最近事件日志</summary>
+        <pre id="eventLog" class="log">点击展开读取</pre>
+      </details>
     </section>
 
     <footer>
@@ -338,10 +396,10 @@
     return trim(out);
   }
 
-  function renderStatus() {
+  function renderStatus(stale) {
     var status = $("status");
     status.className = connected ? "status connected" : "status";
-    $("statusText").textContent = connected ? "车机已连接" : "车机未连接";
+    $("statusText").textContent = stale ? "状态残留" : (connected ? "车机已连接" : "车机未连接");
   }
 
   function renderOptions() {
@@ -356,10 +414,26 @@
     if (busy || !hasBridge()) return;
     busy = true;
     try {
-      var modeRaw = await readFile(MODE_FILE);
-      var cfgRaw = await readFile(STATE_DIR + "/car_gear");
-      var activeRaw = await readFile(STATE_DIR + "/active");
-      var restoreRaw = await readFile(STATE_DIR + "/restore_gear");
+      // 一次 root 调用读取全部状态，避免每 1.5 秒触发多次 ksu.exec。
+      var cmd = 'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" '
+        + '"$(cat "' + MODE_FILE + '" 2>/dev/null)" '
+        + '"$(cat "' + STATE_DIR + '/car_gear" 2>/dev/null)" '
+        + '"$(cat "' + STATE_DIR + '/active" 2>/dev/null)" '
+        + '"$(cat "' + STATE_DIR + '/restore_gear" 2>/dev/null)" '
+        + '"$(pidof com.baidu.carlife.oppo >/dev/null 2>&1 && echo 1 || echo 0)" '
+        + '"$(cat "' + STATE_DIR + '/settle_timeout" 2>/dev/null)" '
+        + '"$(cat "' + STATE_DIR + '/doorbell" 2>/dev/null)" '
+        + '"$(tail -n 3 "' + STATE_DIR + '/doorbell.log" 2>/dev/null | tr "\\n" ";")"';
+      var out = await execShell(cmd);
+      var parts = out.replace(/\r/g, "").split("\n");
+      var modeRaw = trim(parts[0]);
+      var cfgRaw = trim(parts[1]);
+      var activeRaw = trim(parts[2]);
+      var restoreRaw = trim(parts[3]);
+      var carProcRaw = trim(parts[4]);
+      var timeoutRaw = trim(parts[5]);
+      var doorbellRaw = trim(parts[6]);
+      var doorbellLogRaw = trim(parts[7]);
 
       if (ALLOWED[cfgRaw]) {
         selected = cfgRaw;
@@ -368,23 +442,36 @@
       }
 
       connected = activeRaw === "1";
+      var stale = connected && carProcRaw !== "1";
 
       $("currentLabel").textContent = modeRaw ? (LABELS[modeRaw] || modeRaw) : "未知";
       $("currentRaw").textContent = modeRaw || "—";
 
       if (connected) {
         var restoreLabel = restoreRaw ? (LABELS[restoreRaw] || restoreRaw) : "未知";
-        $("currentHint").textContent = "车机连接中 · 断开后恢复：" + restoreLabel;
+        $("currentHint").textContent = stale
+          ? "状态残留（CarLife 进程已退出）· 断开后恢复：" + restoreLabel
+          : "车机连接中 · 断开后恢复：" + restoreLabel;
       } else {
         $("currentHint").textContent = "车机未连接 · 断开后会保持当前档位";
       }
 
-      $("applyHint").textContent = connected
-        ? "当前车机已连接：点选档位会立即生效。"
-        : "未连接时修改会在下次连接生效；连接中修改会立即生效。";
+      $("applyHint").textContent = stale
+        ? "状态残留，等待事件服务恢复；此时请勿修改档位。"
+        : (connected
+          ? "当前车机已连接：点选档位会立即生效。"
+          : "未连接时修改会在下次连接生效；连接中修改会立即生效。");
 
-      renderStatus();
+      renderStatus(stale);
       renderOptions();
+
+      $("doorbellText").textContent = doorbellRaw || "暂无成功连接记录";
+      $("doorbellLogText").textContent = doorbellLogRaw
+        ? doorbellLogRaw.split(";").filter(Boolean).join("\n")
+        : "暂无唤醒记录";
+      if (/^[0-9]+$/.test(timeoutRaw) && document.activeElement !== $("timeoutInput")) {
+        $("timeoutInput").value = timeoutRaw;
+      }
       showError("");
     } catch (e) {
       showError(e && e.message ? e.message : String(e));
@@ -422,6 +509,39 @@
     refresh();
   }
 
+  async function readEventLog() {
+    try {
+      var out = await execShell('tail -n 20 "' + STATE_DIR + '/event.log" 2>/dev/null');
+      $("eventLog").textContent = trim(out) || "暂无事件日志";
+    } catch (e) {
+      $("eventLog").textContent = e && e.message ? e.message : String(e);
+    }
+  }
+
+  async function saveTimeout() {
+    if (busy) return;
+    var v = trim($("timeoutInput").value);
+    if (!/^[0-9]+$/.test(v) || +v < 10 || +v > 600) {
+      toast("等待时间需为 10–600 的整数");
+      return;
+    }
+    busy = true;
+    try {
+      var out = await execShell(
+        'mkdir -p "' + STATE_DIR + '" && printf \'%s\\n\' \'' + v + '\' > "' + STATE_DIR + '/settle_timeout" && echo OK'
+      );
+      if (trim(out).indexOf("OK") === -1) {
+        throw new Error("保存等待时间失败");
+      }
+      toast("已保存等待时间：" + v + " 秒");
+    } catch (e) {
+      showError(e && e.message ? e.message : String(e));
+    } finally {
+      busy = false;
+    }
+    refresh();
+  }
+
   function init() {
     var buttons = document.querySelectorAll(".option");
     for (var i = 0; i < buttons.length; i++) {
@@ -440,6 +560,12 @@
       showError("没有检测到 root 管理器的 WebUI 桥接，请从模块的 WebUI 入口打开本页。");
       return;
     }
+
+    $("recheckBtn").addEventListener("click", function () { refresh(); });
+    $("saveTimeoutBtn").addEventListener("click", saveTimeout);
+    $("logDetails").addEventListener("toggle", function () {
+      if ($("logDetails").open) readEventLog();
+    });
 
     renderOptions();
     refresh();
