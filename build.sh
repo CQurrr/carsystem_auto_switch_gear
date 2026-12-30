@@ -2,7 +2,7 @@
 # 打包 KernelSU 模块 zip：固定文件权限与时间戳，输出根目录平铺的模块包。
 set -eu
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-OUT="${1:-$ROOT/carsystem_auto_switch_gear.zip}"
+OUT="${1:-$ROOT/CarGear.zip}"
 PYTHON="$(command -v python3 || command -v python || true)"
 [ -n "$PYTHON" ] || { echo "python3 is required" >&2; exit 1; }
 
@@ -15,7 +15,7 @@ files = [
     ("README.md", 0o644),
     ("event.sh", 0o755),
     ("uninstall.sh", 0o755),
-    ("initrc/carsystem_auto_switch_gear.rc", 0o644),
+    ("initrc/CarGear.rc", 0o644),
     ("webroot/index.html", 0o644),
 ]
 for rel, _ in files:
@@ -24,7 +24,7 @@ for rel, _ in files:
 
 with open(os.path.join(root, "module.prop"), encoding="utf-8") as f:
     prop = f.read()
-if "id=carsystem_auto_switch_gear" not in prop or "versionCode=" not in prop:
+if "id=CarGear" not in prop or "versionCode=" not in prop:
     sys.exit("invalid module.prop")
 
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

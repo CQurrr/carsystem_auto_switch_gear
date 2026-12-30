@@ -1,6 +1,6 @@
 # 实机验证与检测信号分析
 
-> 本文件收录 v1.0 原版模块在 OnePlus 9 Pro（LE2120）上的实机验证环境、诊断证据与车机连接检测候选排序，以及 v1.2 的本地模拟/真车连接实测和 v1.3 的本地模拟记录，供排查与适配其他设备参考。主文档见 [README.md](../README.md)，运行流程图见 [FLOWCHART.md](./FLOWCHART.md)。
+> 本文件收录 v1.0 原版模块在 OnePlus 9 Pro（LE2120）上的实机验证环境、诊断证据与车机连接检测候选排序，以及 v1.2 的本地模拟/真车连接实测和 v1.3 的本地模拟记录，供排查与适配其他设备参考。v2.0.0 完成 CarGear 品牌和模块标识迁移，运行逻辑同 v1.3.0；v1.x 不能直接覆盖升级到 v2.0.0。主文档见 [README.md](../README.md)，运行流程图见 [FLOWCHART.md](./FLOWCHART.md)。
 
 ## 本机验证环境
 
@@ -11,7 +11,7 @@
 | 内核 | 5.4.254-qgki（arm64） |
 | root 管理器 | ReSukiSU 管理器 v1.0.0（`com.resukisu.resukisu`） |
 | KernelSU 状态 | `ksud 1.0.0-10-g4ccbfff0`、full_version `v1.0.0-5a0e8dd6`、uapi 7；`runtime_mode: built-in`；`lkm: false`；`late_load: false` |
-| initrc 注入 | `/metadata/vold/ksu/modules.rc` 中存在 `carsystem_usb_event` 服务 |
+| initrc 注入 | `/metadata/vold/ksu/modules.rc` 中存在 `cargear_usb_event` 服务 |
 | Uperf | Uperf v3 改版（安装 IMS_VAROS 屏蔽官方调度）；档位文件 `/sdcard/Android/yc/uperf/cur_powermode.txt` |
 | Scene | 星野Scene（`com.omarea.vtools`）N1 2026.11；会在亮屏/切 App 等场景写回档位 |
 | 车机 | 有线 Car+ / CarLife+ USB AOA；附件描述 `Baidu CarLife` |
@@ -80,7 +80,7 @@
 ### 安装与 initrc 注入
 
 - 已安装 `v1.1.0`，并重启。
-- `/metadata/vold/ksu/modules.rc` 中能看到 `carsystem_usb_event` 服务。
+- `/metadata/vold/ksu/modules.rc` 中能看到 `cargear_usb_event` 服务。
 - 开机事件：
 
 ```text
@@ -88,11 +88,11 @@
 2026-12-28 00:18:47 not connected, usb state is DISCONNECTED, exit
 ```
 
-- 事后 `init.svc.carsystem_usb_event=stopped`，无 `event.sh` 进程。
+- 事后 `init.svc.cargear_usb_event=stopped`，无 `event.sh` 进程。
 
 ### 无车模拟
 
-没有启动真实 CarLife，而是启动名为 `com.baidu.carlife.oppo` 的哑进程，并用 `setprop ctl.start carsystem_usb_event` 启动事件服务：
+没有启动真实 CarLife，而是启动名为 `com.baidu.carlife.oppo` 的哑进程，并用 `setprop ctl.start cargear_usb_event` 启动事件服务：
 
 1. 检测到 CarLife → 保存 `restore=balance`、写入 `active=1`、切换到 `performance`。
 2. 手动把 Uperf 改回 `balance` 模拟 Scene 写回，约 3 秒后事件服务改回 `performance`。
@@ -105,7 +105,7 @@
 - 真实车机连接时，`sys.usb.state` / `sys.usb.config` 是否一定触发属性事件。
 - 如果车机 AOA 没有改变这些属性，需要按上面的“怀疑列表”补充触发条件。
 
-下次连车后可检查 `/data/adb/carsystem_auto_switch_gear/event.log`；正常应出现新 `event start` 和切换记录。
+下次连车后可检查 `/data/adb/CarGear/event.log`；正常应出现新 `event start` 和切换记录。
 
 ## v1.2 本地验证
 
@@ -122,7 +122,7 @@
 ### 环境与方法
 
 - 设备：OnePlus 9 Pro（LE2120），Android 14 / ColorOS 14。
-- 模块：v1.2.0 / versionCode 4；`carsystem_usb_event` 与 `carsystem_usb_wake` 均出现在 `/metadata/vold/ksu/modules.rc`。
+- 模块：v1.2.0 / versionCode 4；`cargear_usb_event` 与 `cargear_usb_wake` 均出现在 `/metadata/vold/ksu/modules.rc`。
 - 档位：连接前 Uperf 当前档位为 `balance`；模块 `car_gear=performance`。
 - 使用临时脚本每秒采样 USB 属性、USB sysfs、CarLife/OCar 进程、模块状态文件、服务状态和 Uperf 日志，并记录完整 `logcat`；采样从 `21:12:22` 开始，测试后停止。原始采样保存在设备的 `/sdcard/Download/DSH-Go/car-live/`。
 - 操作：连接 USB 并打开车机连接系统；连接一段时间后退出/断开。

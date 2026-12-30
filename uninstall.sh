@@ -1,7 +1,7 @@
 #!/system/bin/sh
 
 # 卸载时停止事件服务（以及旧版的守护进程），恢复连接前档位并清理状态。
-STATE_DIR=/data/adb/carsystem_auto_switch_gear
+STATE_DIR=/data/adb/CarGear
 MODE_FILE=/sdcard/Android/yc/uperf/cur_powermode.txt
 
 # 当前版本：事件服务。先 TERM，让脚本有机会自行恢复档位。

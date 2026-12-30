@@ -17,9 +17,9 @@ jobs:
           sh -n uninstall.sh
           sh -n build.sh
       - name: Build module zip
-        run: sh build.sh carsystem_auto_switch_gear.zip
+        run: sh build.sh CarGear.zip
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: carsystem_auto_switch_gear
-          path: carsystem_auto_switch_gear.zip
+          name: CarGear
+          path: CarGear.zip

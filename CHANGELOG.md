@@ -1,6 +1,16 @@
 # 更新日志
 
-> 版本对应关系：GitHub Release `v1.0` 为手机内原版模块（`module.prop` 1.1.0 / versionCode 3）；`v1.1` 为优化版（同内部版本号，便于对照）；`v1.2` 升至 1.2.0 / versionCode 4；`v1.3` 升至 1.3.0 / versionCode 5，root 管理器可识别为更新。
+> 版本对应关系：GitHub Release `v1.0` 为手机内原版模块（`module.prop` 1.1.0 / versionCode 3）；`v1.1` 为优化版（同内部版本号，便于对照）；`v1.2` 升至 1.2.0 / versionCode 4；`v1.3` 升至 1.3.0 / versionCode 5；`v2.0.0` 统一品牌与模块标识，versionCode 6。
+
+## v2.0.0
+
+**破坏性更名版本**：统一 CarGear 品牌与模块标识；运行逻辑与 v1.3.0 相同。
+
+- 项目名、GitHub 仓库、`module.prop` 显示名统一为 **CarGear**；模块 ID 改为 `CarGear`。
+- 系统路径改为 `/data/adb/modules/CarGear`、`/data/adb/CarGear`；服务名改为 `cargear_usb_event` / `cargear_usb_wake`；initrc 文件改为 `initrc/CarGear.rc`。
+- `module.prop` 显示名为 `CarGear v2.0.0`，版本 2.0.0 / versionCode 6。
+- 发布资产改为 `CarGear.zip`、`CarGear_source.zip`；README 标题、下载链接和模块列表入口同步更新。
+- **v1.x 不能直接覆盖升级到 v2.0.0**：请先卸载旧版模块并重启，再安装 CarGear v2.0.0；旧状态和档位设置不会自动迁移。
 
 ## v1.3
 
@@ -18,7 +28,6 @@
   - `module.prop` 升至 `1.3.0` / `versionCode 5`。
   - 本地脚本测试已验证：非 accessory 短探测退出、accessory 车机正常连接、属性从非 accessory 延迟变为 accessory 时延长等待。
   - 尚未在手机上重新刷入做实车回归；需要再次确认车机连接/断开。
-  - 显示名改为「车联智档 (CarGear)」；内部 id 和 GitHub 仓库路径保持 `carsystem_auto_switch_gear`，兼容旧版覆盖升级。
 
 ## v1.2
 
@@ -32,7 +41,7 @@
   - 连接时写入失败：在当前连接循环中持续重试（`pending=apply`），成功后再清理；不再产生“写失败后丢失恢复信息”的状态。
   - 断开恢复写入失败：保留 `active` 与 `pending=restore`，下一次事件触发时重试；不会因为一次写失败把恢复目标丢掉。
 - 触发与诊断
-  - 新增独立的短命 `carsystem_usb_wake` 服务（`event.sh wake`），不获取主服务锁；主服务等待/连接期间的新属性触发也能记录 `WAKE`。
+  - 新增独立的短命 `cargear_usb_wake` 服务（`event.sh wake`），不获取主服务锁；主服务等待/连接期间的新属性触发也能记录 `WAKE`。
   - 成功连接的门铃记录改为在连接确认时重新采样 `sys.usb.state` / `sys.usb.config`，不再复用唤醒瞬间的旧快照。
   - 每次唤醒只缓存一次初始 `pidof` / `getprop`；等待循环仍会周期性重新检测 CarLife。
   - 等待 CarLife 时连续 3 次读到 USB `DISCONNECTED` 才退出，兼顾拔线快速退出和 AOA 重新枚举时不误退。

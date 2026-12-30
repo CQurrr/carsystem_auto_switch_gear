@@ -1,13 +1,13 @@
-# 车联智档 (CarGear)
+# CarGear
 
 连接车机时自动把 Uperf 切换到所选档位，断开后恢复到连接前的档位。
 
-> 内部模块 ID 仍为 `carsystem_auto_switch_gear`，以便旧版可以直接覆盖升级；GitHub 仓库路径也暂保持不变。
+> 项目已更名为 **CarGear**，GitHub 仓库也已改为 `CQurrr/CarGear`。v2.0.0 起模块 ID、系统路径和服务名也统一为 `CarGear` / `cargear`。
 
 - **无 App**：只通过 root 管理器安装模块。
 - **无常驻守护进程**：由 KernelSU `initrc` 注入的属性事件驱动，空闲时等待事件的是 Android init。
 - **有 WebUI**：显示当前档位、设置连接车机时的档位与等待时间，并展示门铃/成功连接诊断信息。
-- 当前版本：`v1.3`（对应 `module.prop` 1.3.0 / versionCode 5；v1.2 加入 pending/独立门铃，v1.1 为优化版，v1.0 为手机内原版，见 [CHANGELOG.md](./CHANGELOG.md)）。
+- 当前版本：`v2.0.0`（对应 `module.prop` 2.0.0 / versionCode 6；v1.3.0 增加 accessory 短探测，v1.2 加入 pending/独立门铃，见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 详细运行流程图、状态机、出错回退与重建机制见 [docs/FLOWCHART.md](./docs/FLOWCHART.md)。
 
@@ -30,10 +30,12 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/CQurrr/carsystem_auto_switch_gear/releases) 下载 `carsystem_auto_switch_gear.zip`。
+1. 从 [Releases](https://github.com/CQurrr/CarGear/releases) 下载 `CarGear.zip`。
 2. 在 root 管理器里进入「模块」→ 从本地安装。
 3. 重启手机。
-4. 在模块列表里进入 **车联智档 (CarGear)**（内部 ID 仍为 `carsystem_auto_switch_gear`），打开 **WebUI**。
+4. 在模块列表里进入 **CarGear v2.0.0**，打开 **WebUI**。
+
+> **从 v1.x 升级注意**：v2.0.0 起模块 ID、系统路径和服务名已改为 CarGear / cargear，不能直接覆盖旧版。请先在 root 管理器卸载旧版模块（v1.x）并重启，再安装 CarGear v2.0.0；旧版状态和档位设置不会自动迁移，安装后请在 WebUI 重新设置。
 
 安装后如果 initrc 没有触发，可执行：
 
@@ -41,7 +43,7 @@
 su -c 'ksud initrc refresh'
 ```
 
-然后再次重启。确认 `/metadata/vold/ksu/modules.rc` 中包含 `carsystem_usb_event` 和 `carsystem_usb_wake`，且当前不是 late-load 模式。
+然后再次重启。确认 `/metadata/vold/ksu/modules.rc` 中包含 `cargear_usb_event` 和 `cargear_usb_wake`，且当前不是 late-load 模式。
 
 ## WebUI 使用
 
@@ -60,7 +62,7 @@ WebUI 打开时每 1.5 秒刷新一次，刷新只发起 1 次 root 命令；关
 
 ### 1. initrc 属性触发
 
-模块包含 [`initrc/carsystem_auto_switch_gear.rc`](./initrc/carsystem_auto_switch_gear.rc)，开机时由 KernelSU 注入。它定义两个短命服务（主事件服务 + 轻量门铃服务）和四个属性触发条件：
+模块包含 [`initrc/CarGear.rc`](./initrc/CarGear.rc)，开机时由 KernelSU 注入。它定义两个短命服务（主事件服务 + 轻量门铃服务）和四个属性触发条件：
 
 - `on property:sys.usb.state=*`
 - `on property:sys.usb.config=*`
@@ -69,13 +71,13 @@ WebUI 打开时每 1.5 秒刷新一次，刷新只发起 1 次 root 命令；关
 
 属性变化时，系统 init 同时尝试启动两个服务：
 
-- `carsystem_usb_wake`：执行 `event.sh wake`，只记录唤醒瞬间的属性/进程快照，不获取 `event.lock`，所以主服务等待或连接期间的新属性触发仍能留下 `WAKE` 记录。
-- `carsystem_usb_event`：主服务，负责等待/确认 CarLife、切换/保持档位、写入 pending 状态和断开恢复。
+- `cargear_usb_wake`：执行 `event.sh wake`，只记录唤醒瞬间的属性/进程快照，不获取 `event.lock`，所以主服务等待或连接期间的新属性触发仍能留下 `WAKE` 记录。
+- `cargear_usb_event`：主服务，负责等待/确认 CarLife、切换/保持档位、写入 pending 状态和断开恢复。
 
 普通 USB 事件只是「门铃」；真正确认连接的是 CarLife 进程。
 
 ```rc
-service carsystem_usb_event /system/bin/sh /data/adb/modules/carsystem_auto_switch_gear/event.sh
+service cargear_usb_event /system/bin/sh /data/adb/modules/CarGear/event.sh
     user root
     group root
     oneshot
@@ -83,7 +85,7 @@ service carsystem_usb_event /system/bin/sh /data/adb/modules/carsystem_auto_swit
     seclabel u:r:ksu:s0
     environment PATH /data/adb/ksu/bin:/system/bin:/system/xbin
 
-service carsystem_usb_wake /system/bin/sh /data/adb/modules/carsystem_auto_switch_gear/event.sh wake
+service cargear_usb_wake /system/bin/sh /data/adb/modules/CarGear/event.sh wake
     user root
     group root
     oneshot
@@ -96,7 +98,7 @@ service carsystem_usb_wake /system/bin/sh /data/adb/modules/carsystem_auto_switc
 
 ### 2. 连接流程（`event.sh`）
 
-1. `carsystem_usb_wake` 每次唤醒读取一次 `sys.usb.state` / `sys.usb.config` 和 `pidof`，与上次快照比较后写 `doorbell.log` 的 `WAKE` 行；主服务不拿锁也能看见这些触发。
+1. `cargear_usb_wake` 每次唤醒读取一次 `sys.usb.state` / `sys.usb.config` 和 `pidof`，与上次快照比较后写 `doorbell.log` 的 `WAKE` 行；主服务不拿锁也能看见这些触发。
 2. 主服务用 `event.lock` 互斥，并校验 PID 对应 `/proc/$OLD_PID/cmdline` 含 `event.sh`，避免连续触发启动多个实例或 PID 复用导致锁死。
 3. 仅在 `sys.boot_completed=1` 后工作；读取 `settle_timeout`（默认 120 秒，合法范围 10–600）。
 4. 读取 `car_gear`；首次为空或非法时默认 `performance`；读取 `active` 与 `pending`。
@@ -135,13 +137,13 @@ Android init 只能监听系统属性，不能直接接收 USB accessory `Intent
 ## 性能与资源
 
 - 空闲时没有本模块的常驻进程。
-- 每次属性触发会产生一个短命的 `carsystem_usb_wake` 服务；它不等待、不轮询，写完就退出。
+- 每次属性触发会产生一个短命的 `cargear_usb_wake` 服务；它不等待、不轮询，写完就退出。
 - 普通充电器、PC 默认 MTP、OTG U盘不会触发；网络共享/MIDI 等非 accessory 模式若触发主服务，默认只做 10 秒短探测后退出。accessory 车机连接最多等待 `settle_timeout` 秒，连续 3 次 USB 断开则提前退出。
 - 车机连接期间：每 2 秒用 shell 内建命令读取 Uperf 档位，每 4 秒一次 `pidof` 检查；`event.log` 超过 220 行、`doorbell.log` 超过 30 行才截断一次，避免频繁 fork。
 
 ## 状态文件与日志
 
-目录：`/data/adb/carsystem_auto_switch_gear/`
+目录：`/data/adb/CarGear/`
 
 | 文件 | 用途 |
 |---|---|
@@ -161,8 +163,8 @@ Android init 只能监听系统属性，不能直接接收 USB accessory `Intent
 ## 已知限制
 
 - **v1.2.0 已在 OnePlus 9 Pro（LE2120）上完成一次真实车机连接/断开验证（2026-12-30）**：`sys.usb.config` 在 AOA 时变为 `accessory,adb`，主服务在 `21:14:23` 启动、CarLife 进程在 `21:14:25` 出现、Uperf 在 `21:14:26` 切到 `performance`；断开后恢复 `balance`。其他车型和更多循环仍待验证，详见 [docs/VERIFICATION.md](./docs/VERIFICATION.md)。
-- **v1.3.0 已修复 v1.2 的非 accessory 空等**：PC 默认 `mtp,adb`、OTG U盘、普通充电器都不触发；`midi`/USB 网络共享 `rndis` 即使触发，也只做短探测，不会等待 120 秒。修复已做本地脚本验证，尚未重新刷入手机做实车回归。
-- **v1.3.0 真车回归仍待做**：v1.2.0 的车机连接/断开和 PC/OTG/充电器测试已验证；v1.3.0 改了等待策略，需要重新验证 accessory 车机连接仍正常。
+- **v2.0.0 已包含 v1.3.0 的非 accessory 空等修复**：PC 默认 `mtp,adb`、OTG U盘、普通充电器都不触发；`midi`/USB 网络共享 `rndis` 即使触发，也只做短探测，不会等待 120 秒。修复已做本地脚本验证，尚未重新刷入手机做实车回归。
+- **v2.0.0 真车回归仍待做**：v1.2.0 的车机连接/断开和 PC/OTG/充电器测试已验证；v1.3 系列改了等待策略，v2.0.0 又更换了模块 ID/路径，需要重新验证 accessory 车机连接仍正常。
 - CarLife 进程确认存在最多 `settle_timeout` 秒的等待窗口（默认 120 秒）；如果车机组件在窗口后才启动，可能错过这次触发，需要重新插拔或重新触发 USB 事件。
 - 门铃诊断通过前后属性快照推断变化源，不能区分 init 内部具体是哪条 `on property:` 先触发；但可准确记录连车瞬间 `sys.usb.state` / `sys.usb.config` 的实际值与变化。
 - 事件服务如果被 `SIGKILL`（而不是正常退出/`TERM`）时正在连接中，可能留下 `active` 和性能档位；下一次开机/事件服务运行时会再次尝试恢复。`pending` 可帮助区分是 `apply` 还是 `restore` 待重试。
@@ -170,22 +172,22 @@ Android init 只能监听系统属性，不能直接接收 USB accessory `Intent
 - 如果 Uperf 实际不是监听 inode，而是其他方式，原地写入同样有效；本版不再使用换 inode 的原子替换，避免不确定性。
 - 依赖有线 CarLife+ 与包名 `com.baidu.carlife.oppo`；其他车机方案需要修改检测。
 - 依赖 root 管理器的 initrc 注入；不适用于 late-load。
-- 真实车机只在 OnePlus 9 Pro / ColorOS 14 / 本机 Uperf+Scene 组合上验证过（v1.2.0 实测）；v1.3.0 目前仅本地脚本验证，待真机回归。其他设备还需确认档位文件路径和模式名称。
+- 真实车机只在 OnePlus 9 Pro / ColorOS 14 / 本机 Uperf+Scene 组合上验证过（v1.2.0 实测）；v2.0.0 目前仅本地脚本验证，待真机回归。其他设备还需确认档位文件路径和模式名称。
 
 ## 排查
 
 ```sh
 # 事件服务日志
-su -c 'cat /data/adb/carsystem_auto_switch_gear/event.log'
+su -c 'cat /data/adb/CarGear/event.log'
 
 # 门铃与成功连接记录
-su -c 'cat /data/adb/carsystem_auto_switch_gear/doorbell.log'
+su -c 'cat /data/adb/CarGear/doorbell.log'
 
 # 事件服务是否注入
 su -c 'grep carsystem /metadata/vold/ksu/modules.rc'
 
 # 两个 initrc 服务状态
-su -c 'getprop init.svc.carsystem_usb_event; getprop init.svc.carsystem_usb_wake'
+su -c 'getprop init.svc.cargear_usb_event; getprop init.svc.cargear_usb_wake'
 
 # 当前 USB 属性（连车时分别看一次）
 su -c 'getprop sys.usb.state; getprop sys.usb.config; cat /sys/class/android_usb/android0/state'
@@ -197,7 +199,7 @@ su -c 'pidof com.baidu.carlife.oppo'
 - `event.log` 完全没有 `event start`：initrc 未注入，或 USB 属性没有变化。执行 `ksud initrc refresh` 后重启；确认模块 init.rc 未被禁用、当前非 late-load。
 - 有 `event start` 但 `car=0` 后退出：USB 属性触发了，但在等待窗口内没有看到 CarLife 进程；连车时检查 `pidof`，并查看 WebUI 门铃记录中的 `state` / `config` 值。
 - `active=1` 但档位不对：先看 `pending` 是否为 `apply`（写入失败重试）或 `restore`（断开恢复失败）；再检查 Scene 是否在连接期间启动/改写，观察 `mode changed while connected` 日志。
-- 真实连车后看 `doorbell.log`：`WAKE` 行现在由独立的 `carsystem_usb_wake` 记录，`CONNECTED` 行使用连接时的最终属性；如果 `WAKE` 有记录但 `CONNECTED` 没出现，说明 CarLife 进程没有在等待窗口内出现。
+- 真实连车后看 `doorbell.log`：`WAKE` 行现在由独立的 `cargear_usb_wake` 记录，`CONNECTED` 行使用连接时的最终属性；如果 `WAKE` 有记录但 `CONNECTED` 没出现，说明 CarLife 进程没有在等待窗口内出现。
 
 诊断脚本见 [`tools/car-diag.sh`](./tools/car-diag.sh)。**注意**：抓取结果含通知、使用统计等个人数据，请勿公开上传。
 
@@ -206,12 +208,12 @@ su -c 'pidof com.baidu.carlife.oppo'
 模块 zip 内只含 6 个文件（根目录平铺）；`initrc` 里定义了两个服务，但不需要额外模块文件：
 
 ```text
-carsystem_auto_switch_gear.zip
+CarGear.zip
 ├── README.md
 ├── module.prop
 ├── event.sh
 ├── uninstall.sh
-├── initrc/carsystem_auto_switch_gear.rc
+├── initrc/CarGear.rc
 └── webroot/index.html
 ```
 
@@ -223,11 +225,11 @@ carsystem_auto_switch_gear.zip
 sh build.sh
 ```
 
-脚本会校验必需文件与 `module.prop`，固定脚本权限 755、其余 644 与时间戳，输出 `carsystem_auto_switch_gear.zip`。
+脚本会校验必需文件与 `module.prop`，固定脚本权限 755、其余 644 与时间戳，默认输出 `CarGear.zip`。
 
 ## 卸载
 
-在 root 管理器里删除模块即可；`uninstall.sh` 会停止事件服务，在 `active` 存在或 `pending=restore` 时恢复 `restore_gear`，并清理 `/data/adb/carsystem_auto_switch_gear/`。
+在 root 管理器里删除模块即可；`uninstall.sh` 会停止事件服务，在 `active` 存在或 `pending=restore` 时恢复 `restore_gear`，并清理 `/data/adb/CarGear/`。
 
 ## 参考
 

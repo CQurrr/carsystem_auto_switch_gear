@@ -1,11 +1,11 @@
 #!/system/bin/sh
-# carsystem_auto_switch_gear - initrc-triggered event service
+# CarGear - initrc-triggered event service
 # 本脚本只在 USB 属性变化 / 开机完成时由 Android init 启动，不常驻。
 # 1) 带 wake 参数的事件服务只负责记录门铃唤醒诊断，不碰档位。
 # 2) 主事件服务负责确认 CarLife、切换/保持档位、断开恢复。
 # 主服务只在车机连接期间运行；写入失败会保留 active/pending 并重试。
 
-STATE_DIR="${STATE_DIR:-/data/adb/carsystem_auto_switch_gear}"
+STATE_DIR="${STATE_DIR:-/data/adb/CarGear}"
 MODE_FILE="${MODE_FILE:-/sdcard/Android/yc/uperf/cur_powermode.txt}"
 CAR_PROC="${CAR_PROC:-com.baidu.carlife.oppo}"
 POLL_INTERVAL="${POLL_INTERVAL:-2}"

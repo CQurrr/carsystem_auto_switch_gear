@@ -1,10 +1,10 @@
-# v1.3.0 详细流程图、状态机与恢复机制
+# v2.0.0 详细流程图、状态机与恢复机制
 
-> 对应模块：`carsystem_auto_switch_gear` v1.3.0（`module.prop` 1.3.0 / versionCode 5）。
+> 对应模块：`module.prop` ID 为 `CarGear`，显示名 CarGear v2.0.0，versionCode 6。
 >
-> 代码入口：[`event.sh`](../event.sh)、[`initrc/carsystem_auto_switch_gear.rc`](../initrc/carsystem_auto_switch_gear.rc)、[`webroot/index.html`](../webroot/index.html)。
+> 代码入口：[`event.sh`](../event.sh)、[`initrc/CarGear.rc`](../initrc/CarGear.rc)、[`webroot/index.html`](../webroot/index.html)。
 >
-> 本文件按当前源码整理。v1.2.0 已完成一次真实车机连接/断开以及 PC MTP/`midi`/`rndis`、OTG U盘、普通充电器测试（2026-12-30）；v1.3.0 增加 accessory 值门控并完成本地脚本测试，真车回归待做。详见 [VERIFICATION.md](./VERIFICATION.md)。
+> 本文件按当前源码整理。v1.2.0 已完成一次真实车机连接/断开以及 PC MTP/`midi`/`rndis`、OTG U盘、普通充电器测试（2026-12-30）；v1.3.0 增加 accessory 值门控并完成本地脚本测试；v2.0.0 完成 CarGear 标识/路径迁移，运行逻辑同 v1.3.0，真车回归待做。详见 [VERIFICATION.md](./VERIFICATION.md)。
 
 ## 术语
 
@@ -30,15 +30,15 @@ initrc 注入的四个属性触发条件：
 
 | 服务 | 执行 | 作用 | 是否持锁 |
 |---|---|---|---|
-| `carsystem_usb_wake` | `event.sh wake` | 记录门铃唤醒快照，便于判断真实触发属性 | 否 |
-| `carsystem_usb_event` | `event.sh` | 等待/确认 CarLife、切换/保持档位、断开恢复、pending 重试 | 是，`event.lock` |
+| `cargear_usb_wake` | `event.sh wake` | 记录门铃唤醒快照，便于判断真实触发属性 | 否 |
+| `cargear_usb_event` | `event.sh` | 等待/确认 CarLife、切换/保持档位、断开恢复、pending 重试 | 是，`event.lock` |
 
 两个服务都由 `seclabel u:r:ksu:s0` 启动；`event.sh` 由 `/system/bin/sh` 显式执行，不依赖 zip 文件执行位。
 
 ```mermaid
 flowchart TD
-    T["init 属性触发 / USB 或开机 / CE"] --> W["start carsystem_usb_wake"]
-    T --> M["start carsystem_usb_event"]
+    T["init 属性触发 / USB 或开机 / CE"] --> W["start cargear_usb_wake"]
+    T --> M["start cargear_usb_event"]
     W --> W0{"boot_completed = 1 ?"}
     W0 -->|否| WX["退出，不写状态"]
     W0 -->|是| W1["一次采样 usb.state / usb.config / pidof"]
@@ -56,7 +56,7 @@ flowchart TD
 ### 1.2 运行资源模型
 
 - 空闲时没有模块进程；等待触发的是 Android init。
-- 每个属性触发会产生短命 `carsystem_usb_wake` 进程；它不等待、不轮询。
+- 每个属性触发会产生短命 `cargear_usb_wake` 进程；它不等待、不轮询。
 - 主服务在等待 CarLife（最多 `settle_timeout` 秒）或连接期间才存在。
 - 主服务等待时有每 2 秒一次的 `pidof` / USB 状态检查；连接期间每 2 秒读档位、每 4 秒检查 CarLife。
 - WebUI 只在页面打开时每 1.5 秒刷新一次，每次刷新发起 **1 次** `ksu.exec`。
@@ -469,9 +469,9 @@ flowchart TD
 ### 10.3 构建与注入层面的重建
 
 - `sh build.sh` 打包 6 个模块文件；固定权限：`event.sh`/`uninstall.sh` 为 755，其余为 644，并固定 zip 时间戳。
-- 模块安装后必须**重启**，让 root 管理器把 `initrc/*.rc` 注入 `init.rc`；本版 `.rc` 同时定义 `carsystem_usb_event`、`carsystem_usb_wake` 两个服务。
+- 模块安装后必须**重启**，让 root 管理器把 `initrc/*.rc` 注入 `init.rc`；本版 `.rc` 同时定义 `cargear_usb_event`、`cargear_usb_wake` 两个服务。
 - 若注入未生效：检查模块 init.rc 未禁用、当前非 late-load；执行 `ksud initrc refresh` 后再次重启。
-- 版本号升到 `1.3.0` / `versionCode 5`，覆盖旧版安装时 root 管理器可识别更新。
+- 当前版本 `2.0.0` / `versionCode 6`；从 v1.x 迁移需先卸载旧版模块。
 
 ## 11. WebUI 流程
 
@@ -570,7 +570,7 @@ flowchart TD
 
 - v1.2.0 已完成一次真车连接/断开测试（2026-12-30）：两个服务均已注入；AOA 时 `sys.usb.config` 变为 `accessory,adb`；`uperf_log.txt` 实际出现 `Preset inode -> 'performance'` 与 `Preset inode -> 'balance'`。样例时序见 [VERIFICATION.md](./VERIFICATION.md)。
 - v1.2.0 的 PC 测试确认：默认 MTP、OTG U盘、普通充电器不触发；`midi` 与 `rndis` 会触发并在无 CarLife 时等待 120 秒。
-- v1.3.0 已增加 `SHORT_SETTLE_TIMEOUT`：非 accessory 且无 active/pending 时短探测，检测到 accessory 后扩展；本地脚本已验证。尚需刷入后做车机/PC 回归。
+- v2.0.0 沿用 v1.3.0 的 `SHORT_SETTLE_TIMEOUT`：非 accessory 且无 active/pending 时短探测，检测到 accessory 后扩展；本地脚本已验证。尚需刷入后做车机/PC 回归。
 - 仍需验证不同车机、USB 调试关闭（可能是 `accessory` 而非 `accessory,adb`）、没有 CarLife / CarLife 启动很晚、写失败 pending 和重复插拔等场景。
 - CarLife 进程如果在恢复成功后立刻再次出现，而没有新的 USB 属性触发，模块不会常驻轮询；需要下一次事件触发。
 - 如果车机组件启动超过 `settle_timeout`，本次触发会错过；可增大等待时间或重新插拔触发。
