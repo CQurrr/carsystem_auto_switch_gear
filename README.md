@@ -20,7 +20,7 @@
 
 ## 先决条件
 
-1. **KernelSU 系 root 管理器**，支持模块 `initrc/` 注入（已验证：ReSukiSU）。参考 [KernelSU 模块开发指南](https://kernelsu.org/zh_CN/guide/module.html)。
+1. **KernelSU 系 root 管理器**，支持模块 `initrc/` 注入（已验证：BakaSU/SukiSU Nova）。参考 [KernelSU 模块开发指南](https://kernelsu.org/zh_CN/guide/module.html)。
 2. **标准启动模式**：`runtime_mode: built-in`、`lkm: false`、`late_load: false`。`late-load` 下 initrc 注入不可用；root 管理器里「禁用模块 init.rc / custom rc」需保持关闭禁用。
 3. **Uperf** 使用 `/sdcard/Android/yc/uperf/cur_powermode.txt` 作为档位文件；已确认档位：`powersave`、`balance`、`performance`、`fast`，恢复时还允许 `auto`、`pedestal`、`crazy`。[测试环境使用Uperf Game Turbo 1.5.2](https://github.com/yinwanxi/Uperf-Game-Turbo)
 4. **车机连接通道**：有线 Car+ / CarLife+，USB AOA accessory，以 `com.baidu.carlife.oppo` 进程存在作为车机在线确认。其他通道（CarLink、无线 CarPlay、蓝牙）需调整检测。
