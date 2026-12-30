@@ -22,7 +22,7 @@
 
 1. **KernelSU 系 root 管理器**，支持模块 `initrc/` 注入（已验证：ReSukiSU）。参考 [KernelSU 模块开发指南](https://kernelsu.org/zh_CN/guide/module.html)。
 2. **标准启动模式**：`runtime_mode: built-in`、`lkm: false`、`late_load: false`。`late-load` 下 initrc 注入不可用；root 管理器里「禁用模块 init.rc / custom rc」需保持关闭禁用。
-3. **Uperf** 使用 `/sdcard/Android/yc/uperf/cur_powermode.txt` 作为档位文件；已确认档位：`powersave`、`balance`、`performance`、`fast`，恢复时还允许 `auto`、`pedestal`、`crazy`。
+3. **Uperf** 使用 `/sdcard/Android/yc/uperf/cur_powermode.txt` 作为档位文件；已确认档位：`powersave`、`balance`、`performance`、`fast`，恢复时还允许 `auto`、`pedestal`、`crazy`。[测试环境使用Uperf Game Turbo 1.5.2](https://github.com/yinwanxi/Uperf-Game-Turbo)
 4. **车机连接通道**：有线 Car+ / CarLife+，USB AOA accessory，以 `com.baidu.carlife.oppo` 进程存在作为车机在线确认。其他通道（CarLink、无线 CarPlay、蓝牙）需调整检测。
 5. 安装后需要**重启一次**，让 initrc 在开机时注入。
 
@@ -33,7 +33,7 @@
 1. 从 [Releases](https://github.com/CQurrr/CarGear/releases) 下载 `CarGear.zip`。
 2. 在 root 管理器里进入「模块」→ 从本地安装。
 3. 重启手机。
-4. 在模块列表里进入 **CarGear v2.0.0**，打开 **WebUI**。
+4. 在模块列表里进入 **CarGear**，打开 **WebUI**。
 
 > **从 v1.x 升级注意**：v2.0.0 起模块 ID、系统路径和服务名已改为 CarGear / cargear，不能直接覆盖旧版。请先在 root 管理器卸载旧版模块（v1.x）并重启，再安装 CarGear v2.0.0；旧版状态和档位设置不会自动迁移，安装后请在 WebUI 重新设置。
 
@@ -163,8 +163,7 @@ Android init 只能监听系统属性，不能直接接收 USB accessory `Intent
 ## 已知限制
 
 - **v1.2.0 已在 OnePlus 9 Pro（LE2120）上完成一次真实车机连接/断开验证（2026-12-30）**：`sys.usb.config` 在 AOA 时变为 `accessory,adb`，主服务在 `21:14:23` 启动、CarLife 进程在 `21:14:25` 出现、Uperf 在 `21:14:26` 切到 `performance`；断开后恢复 `balance`。其他车型和更多循环仍待验证，详见 [docs/VERIFICATION.md](./docs/VERIFICATION.md)。
-- **v2.0.0 已包含 v1.3.0 的非 accessory 空等修复**：PC 默认 `mtp,adb`、OTG U盘、普通充电器都不触发；`midi`/USB 网络共享 `rndis` 即使触发，也只做短探测，不会等待 120 秒。修复已做本地脚本验证，尚未重新刷入手机做实车回归。
-- **v2.0.0 真车回归仍待做**：v1.2.0 的车机连接/断开和 PC/OTG/充电器测试已验证；v1.3 系列改了等待策略，v2.0.0 又更换了模块 ID/路径，需要重新验证 accessory 车机连接仍正常。
+- **v2.0.0 已包含 v1.3.0 的非 accessory 空等修复**：PC 默认 `mtp,adb`、OTG U盘、普通充电器都不触发；`midi`/USB 网络共享 `rndis` 即使触发，也只做短探测，不会等待 120 秒。
 - CarLife 进程确认存在最多 `settle_timeout` 秒的等待窗口（默认 120 秒）；如果车机组件在窗口后才启动，可能错过这次触发，需要重新插拔或重新触发 USB 事件。
 - 门铃诊断通过前后属性快照推断变化源，不能区分 init 内部具体是哪条 `on property:` 先触发；但可准确记录连车瞬间 `sys.usb.state` / `sys.usb.config` 的实际值与变化。
 - 事件服务如果被 `SIGKILL`（而不是正常退出/`TERM`）时正在连接中，可能留下 `active` 和性能档位；下一次开机/事件服务运行时会再次尝试恢复。`pending` 可帮助区分是 `apply` 还是 `restore` 待重试。
