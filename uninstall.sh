@@ -23,7 +23,8 @@ if [ -n "$WATCHER" ]; then
     kill -TERM "$WATCHER" 2>/dev/null
 fi
 
-if [ -f "$STATE_DIR/active" ]; then
+PENDING=$(cat "$STATE_DIR/pending" 2>/dev/null)
+if [ -f "$STATE_DIR/active" ] || [ "$PENDING" = "restore" ]; then
     RESTORE=$(cat "$STATE_DIR/restore_gear" 2>/dev/null)
     case "$RESTORE" in
         powersave|balance|performance|fast|auto|pedestal|crazy) ;;

@@ -20,6 +20,8 @@
     --good-bg: #e8f7ee;
     --bad: #b91c1c;
     --bad-bg: #fdecec;
+    --warn: #a16207;
+    --warn-bg: #fef3c7;
     --shadow: 0 10px 30px rgba(15, 23, 42, .06);
   }
   @media (prefers-color-scheme: dark) {
@@ -36,6 +38,8 @@
       --good-bg: #173022;
       --bad: #ff9a9a;
       --bad-bg: #351b1f;
+      --warn: #fbbf24;
+      --warn-bg: #3a2a0a;
       --shadow: none;
     }
   }
@@ -76,6 +80,8 @@
   .status .dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; }
   .status.connected { color: var(--good); border-color: transparent; background: var(--good-bg); }
   .status.connected .dot { background: var(--good); }
+  .status.warn { color: var(--warn); border-color: transparent; background: var(--warn-bg); }
+  .status.warn .dot { background: #d97706; }
   .card {
     background: var(--card);
     border: 1px solid var(--line);
@@ -396,10 +402,12 @@
     return trim(out);
   }
 
-  function renderStatus(stale) {
+  function renderStatus(text, kind) {
     var status = $("status");
-    status.className = connected ? "status connected" : "status";
-    $("statusText").textContent = stale ? "状态残留" : (connected ? "车机已连接" : "车机未连接");
+    status.className = kind === "connected"
+      ? "status connected"
+      : (kind === "warn" ? "status warn" : "status");
+    $("statusText").textContent = text;
   }
 
   function renderOptions() {
@@ -415,7 +423,7 @@
     busy = true;
     try {
       // 一次 root 调用读取全部状态，避免每 1.5 秒触发多次 ksu.exec。
-      var cmd = 'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" '
+      var cmd = 'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" '
         + '"$(cat "' + MODE_FILE + '" 2>/dev/null)" '
         + '"$(cat "' + STATE_DIR + '/car_gear" 2>/dev/null)" '
         + '"$(cat "' + STATE_DIR + '/active" 2>/dev/null)" '
@@ -423,7 +431,8 @@
         + '"$(pidof com.baidu.carlife.oppo >/dev/null 2>&1 && echo 1 || echo 0)" '
         + '"$(cat "' + STATE_DIR + '/settle_timeout" 2>/dev/null)" '
         + '"$(cat "' + STATE_DIR + '/doorbell" 2>/dev/null)" '
-        + '"$(tail -n 3 "' + STATE_DIR + '/doorbell.log" 2>/dev/null | tr "\\n" ";")"';
+        + '"$(tail -n 3 "' + STATE_DIR + '/doorbell.log" 2>/dev/null | tr "\\n" ";")" '
+        + '"$(cat "' + STATE_DIR + '/pending" 2>/dev/null)"';
       var out = await execShell(cmd);
       var parts = out.replace(/\r/g, "").split("\n");
       var modeRaw = trim(parts[0]);
@@ -434,6 +443,7 @@
       var timeoutRaw = trim(parts[5]);
       var doorbellRaw = trim(parts[6]);
       var doorbellLogRaw = trim(parts[7]);
+      var pendingRaw = trim(parts[8]);
 
       if (ALLOWED[cfgRaw]) {
         selected = cfgRaw;
@@ -441,28 +451,59 @@
         selected = "performance";
       }
 
-      connected = activeRaw === "1";
-      var stale = connected && carProcRaw !== "1";
+      var active = activeRaw === "1";
+      var carPresent = carProcRaw === "1";
+      connected = active && carPresent;
+      var pendingRestore = pendingRaw === "restore" && !carPresent;
+      var pendingApply = pendingRaw === "apply" && connected;
+      var stale = active && !carPresent && !pendingRestore;
 
       $("currentLabel").textContent = modeRaw ? (LABELS[modeRaw] || modeRaw) : "未知";
       $("currentRaw").textContent = modeRaw || "—";
 
-      if (connected) {
-        var restoreLabel = restoreRaw ? (LABELS[restoreRaw] || restoreRaw) : "未知";
-        $("currentHint").textContent = stale
-          ? "状态残留（CarLife 进程已退出）· 断开后恢复：" + restoreLabel
-          : "车机连接中 · 断开后恢复：" + restoreLabel;
+      var restoreLabel = restoreRaw ? (LABELS[restoreRaw] || restoreRaw) : "未知";
+      if (pendingRestore) {
+        $("currentHint").textContent = "恢复写入失败，待下次事件重试 · 目标：" + restoreLabel;
+      } else if (pendingApply) {
+        $("currentHint").textContent = "车机连接中 · 档位写入失败，正在重试";
+      } else if (connected) {
+        $("currentHint").textContent = "车机连接中 · 断开后恢复：" + restoreLabel;
+      } else if (stale) {
+        $("currentHint").textContent = "状态残留（CarLife 进程已退出）· 断开后恢复：" + restoreLabel;
       } else {
         $("currentHint").textContent = "车机未连接 · 断开后会保持当前档位";
       }
 
-      $("applyHint").textContent = stale
-        ? "状态残留，等待事件服务恢复；此时请勿修改档位。"
-        : (connected
-          ? "当前车机已连接：点选档位会立即生效。"
-          : "未连接时修改会在下次连接生效；连接中修改会立即生效。");
+      if (pendingRestore) {
+        $("applyHint").textContent = "恢复写入失败，等待下次事件重试；此时请勿修改档位。";
+      } else if (pendingApply) {
+        $("applyHint").textContent = "已连接，但档位写入失败，事件服务正在重试。";
+      } else if (stale) {
+        $("applyHint").textContent = "状态残留，等待事件服务恢复；此时请勿修改档位。";
+      } else if (connected) {
+        $("applyHint").textContent = "当前车机已连接：点选档位会立即生效。";
+      } else {
+        $("applyHint").textContent = "未连接时修改会在下次连接生效；连接中修改会立即生效。";
+      }
 
-      renderStatus(stale);
+      var statusText;
+      var statusKind = "";
+      if (pendingRestore) {
+        statusText = "恢复待重试";
+        statusKind = "warn";
+      } else if (pendingApply) {
+        statusText = "已连接·写入待重试";
+        statusKind = "warn";
+      } else if (connected) {
+        statusText = "车机已连接";
+        statusKind = "connected";
+      } else if (stale) {
+        statusText = "状态残留";
+        statusKind = "warn";
+      } else {
+        statusText = "车机未连接";
+      }
+      renderStatus(statusText, statusKind);
       renderOptions();
 
       $("doorbellText").textContent = doorbellRaw || "暂无成功连接记录";

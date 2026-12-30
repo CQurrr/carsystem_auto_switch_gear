@@ -1,8 +1,9 @@
 #!/system/bin/sh
 # carsystem_auto_switch_gear - initrc-triggered event service
 # 本脚本只在 USB 属性变化 / 开机完成时由 Android init 启动，不常驻。
-# 插入 USB 后最多等待 SETTLE_TIMEOUT 秒确认 CarLife 进程；
-# 连接车机期间才运行 2 秒一次的档位纠偏循环，断开后恢复并退出。
+# 1) 带 wake 参数的事件服务只负责记录门铃唤醒诊断，不碰档位。
+# 2) 主事件服务负责确认 CarLife、切换/保持档位、断开恢复。
+# 主服务只在车机连接期间运行；写入失败会保留 active/pending 并重试。
 
 STATE_DIR="${STATE_DIR:-/data/adb/carsystem_auto_switch_gear}"
 MODE_FILE="${MODE_FILE:-/sdcard/Android/yc/uperf/cur_powermode.txt}"
@@ -17,6 +18,7 @@ CAR_GEAR_FILE="$STATE_DIR/car_gear"
 ACTIVE_FILE="$STATE_DIR/active"
 RESTORE_FILE="$STATE_DIR/restore_gear"
 LAST_NORMAL_FILE="$STATE_DIR/last_normal"
+PENDING_FILE="$STATE_DIR/pending"
 LOCK_DIR="$STATE_DIR/event.lock"
 EVENT_PID_FILE="$STATE_DIR/event.pid"
 LOG_FILE="$STATE_DIR/event.log"
@@ -24,8 +26,10 @@ SETTLE_TIMEOUT_FILE="$STATE_DIR/settle_timeout"
 DOORBELL_FILE="$STATE_DIR/doorbell"
 DOORBELL_LOG="$STATE_DIR/doorbell.log"
 DOORBELL_PREV_FILE="$STATE_DIR/doorbell.prev"
+DOORBELL_CHANGED_FILE="$STATE_DIR/doorbell.changed"
 
 ACTIVE=0
+PENDING=""
 WAITED=0
 
 mkdir -p "$STATE_DIR" 2>/dev/null
@@ -81,17 +85,6 @@ is_valid_restore_gear() {
     esac
 }
 
-write_mode() {
-    [ -n "$1" ] || return 1
-    [ -d "${MODE_FILE%/*}" ] || return 1
-    TMP_FILE="${MODE_FILE}.car_gear.tmp.$$"
-    printf '%s\n' "$1" > "$TMP_FILE" 2>/dev/null || return 1
-    mv -f "$TMP_FILE" "$MODE_FILE" 2>/dev/null || {
-        rm -f "$TMP_FILE" 2>/dev/null
-        return 1
-    }
-}
-
 is_connected_now() {
     if [ -n "${DETECT_CMD:-}" ]; then
         # 仅用于本地测试；模块正常运行不设置这个环境变量。
@@ -101,8 +94,25 @@ is_connected_now() {
     fi
 }
 
+# 写档位保持原 inode：Uperf 的 switchInode/inotify 监听原文件，不能 mv 换 inode。
+write_mode() {
+    [ -n "$1" ] || return 1
+    [ -d "${MODE_FILE%/*}" ] || return 1
+    printf '%s\n' "$1" > "$MODE_FILE" 2>/dev/null
+}
+
+set_pending() {
+    PENDING="$1"
+    printf '%s\n' "$1" > "$PENDING_FILE" 2>/dev/null
+}
+
+clear_pending() {
+    PENDING=""
+    rm -f "$PENDING_FILE" 2>/dev/null
+}
+
 restore_mode() {
-    if [ "$ACTIVE" -ne 1 ]; then
+    if [ "$ACTIVE" -ne 1 ] && [ "$PENDING" != "restore" ]; then
         return 0
     fi
     read_line_file "$RESTORE_FILE"
@@ -114,13 +124,17 @@ restore_mode() {
             R=balance
         fi
     fi
-    if ! write_mode "$R"; then
-        log_line "restore write failed: $R"
+    if write_mode "$R"; then
+        rm -f "$ACTIVE_FILE" 2>/dev/null
+        clear_pending
+        printf '%s\n' "$R" > "$LAST_NORMAL_FILE" 2>/dev/null
+        ACTIVE=0
+        log_line "car disconnected, restored=$R"
+    else
+        # 写失败时保留 active 与 restore_gear，下一次触发继续重试，不把状态丢掉。
+        set_pending restore
+        log_line "restore write failed: $R; active/pending retained"
     fi
-    rm -f "$ACTIVE_FILE" 2>/dev/null
-    printf '%s\n' "$R" > "$LAST_NORMAL_FILE" 2>/dev/null
-    ACTIVE=0
-    log_line "car disconnected, restored=$R"
 }
 
 on_signal() {
@@ -134,7 +148,44 @@ cleanup_lock() {
     rm -f "$EVENT_PID_FILE" 2>/dev/null
 }
 
-# 同一时间只允许一个事件服务；连接期间的纠偏循环也包含在内。
+# ---------------------------------------------------------------------------
+# 独立的一次性门铃诊断服务（initrc 以 event.sh wake 启动）
+# 它不获取 event.lock，所以主事件服务在等待/连接期间，新的属性触发仍能留下 WAKE。
+# ---------------------------------------------------------------------------
+if [ "${1:-}" = "wake" ]; then
+    if [ "${IGNORE_BOOT:-0}" != "1" ]; then
+        BOOT_DONE=$(getprop sys.boot_completed 2>/dev/null)
+        [ "$BOOT_DONE" = "1" ] || exit 0
+    fi
+
+    CUR_STATE=$(getprop sys.usb.state 2>/dev/null)
+    CUR_CONFIG=$(getprop sys.usb.config 2>/dev/null)
+    CAR_NOW=0
+    is_connected_now && CAR_NOW=1
+
+    PREV_SNAP=""
+    [ -r "$DOORBELL_PREV_FILE" ] && IFS= read -r PREV_SNAP < "$DOORBELL_PREV_FILE"
+    case "$PREV_SNAP" in
+        */*)
+            PREV_STATE="${PREV_SNAP%%/*}"
+            PREV_CONFIG="${PREV_SNAP#*/}"
+            CHANGED=""
+            [ "$CUR_STATE" != "$PREV_STATE" ] && CHANGED="sys.usb.state"
+            [ "$CUR_CONFIG" != "$PREV_CONFIG" ] && CHANGED="${CHANGED:+$CHANGED,}sys.usb.config"
+            [ -z "$CHANGED" ] && CHANGED="boot_or_other"
+            ;;
+        *)
+            CHANGED="init"
+            ;;
+    esac
+
+    printf '%s/%s\n' "$CUR_STATE" "$CUR_CONFIG" > "$DOORBELL_PREV_FILE" 2>/dev/null
+    printf '%s\n' "$CHANGED" > "$DOORBELL_CHANGED_FILE" 2>/dev/null
+    log_doorbell "WAKE changed=$CHANGED state=$CUR_STATE config=$CUR_CONFIG car=$CAR_NOW"
+    exit 0
+fi
+
+# 同一时间只允许一个主事件服务；连接期间的纠偏循环也包含在内。
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     OLD_PID=""
     [ -r "$EVENT_PID_FILE" ] && IFS= read -r OLD_PID < "$EVENT_PID_FILE"
@@ -169,63 +220,65 @@ if [ -f "$ACTIVE_FILE" ]; then
     ACTIVE=1
 fi
 
-# 记录当前档位，异常情况下可用它作为恢复兜底。
-if [ "$ACTIVE" -eq 0 ]; then
+read_line_file "$PENDING_FILE"
+PENDING="$VALUE"
+if [ "$ACTIVE" -eq 0 ] && [ "$PENDING" = "apply" ]; then
+    # active 已不在时 apply 状态无意义，清理。
+    clear_pending
+fi
+
+# 记录当前档位，异常情况下可用它作为恢复兜底。不要用 restore 待重试中的当前值污染它。
+if [ "$ACTIVE" -eq 0 ] && [ -z "$PENDING" ]; then
     read_line_file "$MODE_FILE"
     if is_valid_restore_gear "$VALUE"; then
         printf '%s\n' "$VALUE" > "$LAST_NORMAL_FILE" 2>/dev/null
     fi
 fi
 
-log_line "event start: active=$ACTIVE boot=${BOOT_DONE:-?} usb_state=$(getprop sys.usb.state 2>/dev/null) usb_config=$(getprop sys.usb.config 2>/dev/null) car=$(is_connected_now && echo 1 || echo 0)"
+# 本次唤醒只采样一次初始属性/进程，避免同一阶段重复 fork；等待循环里仍会重新检查。
+INIT_STATE=$(getprop sys.usb.state 2>/dev/null)
+INIT_CONFIG=$(getprop sys.usb.config 2>/dev/null)
+CAR_PRESENT=0
+is_connected_now && CAR_PRESENT=1
+log_line "event start: active=$ACTIVE pending=${PENDING:-none} boot=${BOOT_DONE:-?} usb_state=$INIT_STATE usb_config=$INIT_CONFIG car=$CAR_PRESENT"
 
-# 门铃诊断：记录唤醒瞬间的 USB 属性快照与较上次的变化，供实车连车后优化判读。
-CUR_STATE=$(getprop sys.usb.state 2>/dev/null)
-CUR_CONFIG=$(getprop sys.usb.config 2>/dev/null)
-PREV_SNAP=""
-[ -r "$DOORBELL_PREV_FILE" ] && IFS= read -r PREV_SNAP < "$DOORBELL_PREV_FILE"
-case "$PREV_SNAP" in
-    */*)
-        PREV_STATE="${PREV_SNAP%%/*}"
-        PREV_CONFIG="${PREV_SNAP#*/}"
-        CHANGED=""
-        [ "$CUR_STATE" != "$PREV_STATE" ] && CHANGED="sys.usb.state"
-        [ "$CUR_CONFIG" != "$PREV_CONFIG" ] && CHANGED="${CHANGED:+$CHANGED,}sys.usb.config"
-        [ -z "$CHANGED" ] && CHANGED="boot_or_other"
-        ;;
-    *)
-        CHANGED="init"
-        ;;
-esac
-printf '%s/%s\n' "$CUR_STATE" "$CUR_CONFIG" > "$DOORBELL_PREV_FILE" 2>/dev/null
-log_doorbell "WAKE changed=$CHANGED state=$CUR_STATE config=$CUR_CONFIG car=$(is_connected_now && echo 1 || echo 0)"
-
-if is_connected_now; then
-    CONNECTED=1
-else
-    CONNECTED=0
+# 车机不在时，如果存在 active 或待恢复状态，立即尝试恢复；失败则保留 active/pending。
+if [ "$CAR_PRESENT" -eq 0 ]; then
+    if [ "$ACTIVE" -eq 1 ] || [ "$PENDING" = "restore" ]; then
+        restore_mode
+    fi
 fi
 
-if [ "$ACTIVE" -eq 1 ] && [ "$CONNECTED" -eq 0 ]; then
-    # 上次连接状态残留，但 CarLife 进程已不存在：恢复后直接退出，等待下一次 USB 事件。
-    restore_mode
-    exit 0
+# 车机已经在：之前失败的 restore 先记为待新会话结束时恢复，不要现在恢复。
+if [ "$CAR_PRESENT" -eq 1 ] && [ "$PENDING" = "restore" ]; then
+    clear_pending
 fi
+
+CONNECTED=$CAR_PRESENT
 
 if [ "$CONNECTED" -eq 0 ]; then
-    # 给 USB 枚举和持久化存储一点时间；若已明显断开则不等待。
-    sleep "$SETTLE_INTERVAL"
-    read_line_file "$USB_STATE_FILE"
-    if [ "$VALUE" = "DISCONNECTED" ]; then
-        log_line "not connected, usb state is DISCONNECTED, exit"
-        exit 0
-    fi
-
-    WAITED=0
+    # 等待 CarLife 出现；连续 3 次 DISCONNECTED 才退出，避免 AOA 重新枚举时误退。
+    DISC_COUNT=0
     while [ "$WAITED" -lt "$SETTLE_TIMEOUT" ]; do
-        if is_connected_now && [ -r "$MODE_FILE" ]; then
-            CONNECTED=1
-            break
+        if is_connected_now; then
+            if [ -r "$MODE_FILE" ]; then
+                CONNECTED=1
+                if [ "$PENDING" = "restore" ]; then
+                    clear_pending
+                fi
+                break
+            fi
+        else
+            read_line_file "$USB_STATE_FILE"
+            if [ "$VALUE" = "DISCONNECTED" ]; then
+                DISC_COUNT=$((DISC_COUNT + 1))
+                if [ "$DISC_COUNT" -ge 3 ]; then
+                    log_line "not connected, usb disconnected 3 times, exit"
+                    exit 0
+                fi
+            else
+                DISC_COUNT=0
+            fi
         fi
         sleep "$SETTLE_INTERVAL"
         WAITED=$((WAITED + SETTLE_INTERVAL))
@@ -238,7 +291,7 @@ if [ "$CONNECTED" -eq 0 ]; then
 fi
 
 if [ "$ACTIVE" -eq 0 ]; then
-    # 优先使用非连接态启动时采样的 last_normal，避免等待窗口内 Scene 改写档位污染恢复值。
+    # 优先使用非连接态启动时采样的 last_normal，避免等待窗口内 Scene 改写污染恢复值。
     read_line_file "$LAST_NORMAL_FILE"
     RESTORE_TARGET="$VALUE"
     if ! is_valid_restore_gear "$RESTORE_TARGET"; then
@@ -252,16 +305,27 @@ if [ "$ACTIVE" -eq 0 ]; then
     printf '%s\n' "$RESTORE_TARGET" > "$RESTORE_FILE" 2>/dev/null
     printf '1\n' > "$ACTIVE_FILE" 2>/dev/null
     ACTIVE=1
-    if ! write_mode "$CAR_GEAR"; then
-        log_line "write mode failed, abort connect"
-        restore_mode
-        exit 1
+
+    # 成功连接时重新采样最终 AOA 属性；此前的门铃服务只记录唤醒瞬间。
+    FINAL_STATE=$(getprop sys.usb.state 2>/dev/null)
+    FINAL_CONFIG=$(getprop sys.usb.config 2>/dev/null)
+    CHANGED=""
+    read_line_file "$DOORBELL_CHANGED_FILE"
+    CHANGED="$VALUE"
+    [ -n "$CHANGED" ] || CHANGED=unknown
+
+    if write_mode "$CAR_GEAR"; then
+        clear_pending
+        log_line "car connected, save restore=$RESTORE_TARGET, set=$CAR_GEAR"
+    else
+        # 不再回退/清 active；继续在连接循环里重试，pending 让 WebUI 能提示。
+        set_pending apply
+        log_line "car connected, save restore=$RESTORE_TARGET, write failed, pending apply"
     fi
-    log_line "car connected, save restore=$RESTORE_TARGET, set=$CAR_GEAR"
-    # 仅记录成功连接时的门铃证据；断开恢复保持原逻辑，不写门铃记录。
-    log_doorbell "CONNECTED changed=$CHANGED state=$CUR_STATE config=$CUR_CONFIG wait=${WAITED}s"
+
+    log_doorbell "CONNECTED changed=$CHANGED state=$FINAL_STATE config=$FINAL_CONFIG wait=${WAITED}s"
     printf '%s | CONNECTED | state=%s config=%s | changed=%s | wait=%ss\n' \
-        "$(date '+%Y-%m-%d %H:%M:%S')" "$CUR_STATE" "$CUR_CONFIG" "$CHANGED" "$WAITED" \
+        "$(date '+%Y-%m-%d %H:%M:%S')" "$FINAL_STATE" "$FINAL_CONFIG" "$CHANGED" "$WAITED" \
         > "$DOORBELL_FILE" 2>/dev/null
 fi
 
@@ -279,9 +343,23 @@ while true; do
 
     if [ -r "$MODE_FILE" ]; then
         read_line_file "$MODE_FILE"
-        if [ -n "$VALUE" ] && [ "$VALUE" != "$CAR_GEAR" ]; then
-            write_mode "$CAR_GEAR"
-            log_line "mode changed while connected: $VALUE -> $CAR_GEAR, re-apply"
+        if [ -n "$VALUE" ]; then
+            if [ "$VALUE" != "$CAR_GEAR" ]; then
+                if write_mode "$CAR_GEAR"; then
+                    if [ "$PENDING" = "apply" ]; then
+                        clear_pending
+                    fi
+                    log_line "mode changed while connected: $VALUE -> $CAR_GEAR, re-apply"
+                else
+                    if [ "$PENDING" != "apply" ]; then
+                        set_pending apply
+                        log_line "write mode failed while connected: $CAR_GEAR, will retry"
+                    fi
+                fi
+            elif [ "$PENDING" = "apply" ]; then
+                # 文件已经是目标档位内容，认为应用完成（原地写入不会换 inode）。
+                clear_pending
+            fi
         fi
     fi
 

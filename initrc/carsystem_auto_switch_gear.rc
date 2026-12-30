@@ -8,14 +8,27 @@ service carsystem_usb_event /system/bin/sh /data/adb/modules/carsystem_auto_swit
     seclabel u:r:ksu:s0
     environment PATH /data/adb/ksu/bin:/system/bin:/system/xbin
 
+# 只记录门铃唤醒，不持有 event.lock；主服务等待/连接时仍能记录后续属性触发。
+service carsystem_usb_wake /system/bin/sh /data/adb/modules/carsystem_auto_switch_gear/event.sh wake
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:ksu:s0
+    environment PATH /data/adb/ksu/bin:/system/bin:/system/xbin
+
 on property:sys.usb.state=*
+    start carsystem_usb_wake
     start carsystem_usb_event
 
 on property:sys.usb.config=*
+    start carsystem_usb_wake
     start carsystem_usb_event
 
 on property:sys.boot_completed=1
+    start carsystem_usb_wake
     start carsystem_usb_event
 
 on property:sys.user.0.ce_available=true
+    start carsystem_usb_wake
     start carsystem_usb_event

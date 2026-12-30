@@ -1,6 +1,6 @@
 # 实机验证与检测信号分析
 
-> 本文件收录 v1.0 原版模块在 OnePlus 9 Pro（LE2120）上的实机验证环境、诊断证据与车机连接检测候选排序，供排查与适配其他设备参考。主文档见 [README.md](../README.md)。
+> 本文件收录 v1.0 原版模块在 OnePlus 9 Pro（LE2120）上的实机验证环境、诊断证据与车机连接检测候选排序，以及 v1.2 的本地模拟验证记录，供排查与适配其他设备参考。主文档见 [README.md](../README.md)，运行流程图见 [FLOWCHART.md](./FLOWCHART.md)。
 
 ## 本机验证环境
 
@@ -106,3 +106,19 @@
 - 如果车机 AOA 没有改变这些属性，需要按上面的“怀疑列表”补充触发条件。
 
 下次连车后可检查 `/data/adb/carsystem_auto_switch_gear/event.log`；正常应出现新 `event start` 和切换记录。
+
+## v1.2 本地验证
+
+v1.2 尚未在真车上连车验证；已在本机环境用假属性和模拟 CarLife 进程完成脚本级测试：
+
+- 独立 `WAKE` 服务：主事件服务等待期间模拟属性变化，`WAKE` 仍能写入 `doorbell.log`。
+- 成功连接快照：等待期间把属性从 `mtp,adb` 改为 `accessory`，成功 `CONNECTED` 记录使用连接时重新采样后的 `accessory`，不是唤醒时的旧值。
+- 拔线：USB 状态连续 3 次 `DISCONNECTED` 后退出（约 2 秒，按 1 秒测试间隔）。
+- `active` 残留：恢复后继续等待，模拟 CarLife 后能重新连接并切换。
+- 写失败：临时移走档位所在目录后，`active` 保留且 `pending=apply`，恢复目录/文件后连接循环自动重试成功；模拟断开时写失败留下 `pending=restore`，下一次事件触发后恢复成功并清理。
+
+尚未验证：
+
+- 真实车机 AOA 时 initrc 属性触发的实际属性值；
+- 刷入 v1.2 后的 initrc 注入（新增 `carsystem_usb_wake` 服务）；
+- Uperf 原地写入后的实际模式切换（预期比 v1.1 的 `mv` 替换 inode 更兼容 `switchInode`）。
