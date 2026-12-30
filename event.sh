@@ -12,6 +12,9 @@ POLL_INTERVAL="${POLL_INTERVAL:-2}"
 CAR_CHECK_INTERVAL="${CAR_CHECK_INTERVAL:-4}"
 SETTLE_INTERVAL="${SETTLE_INTERVAL:-2}"
 SETTLE_TIMEOUT="${SETTLE_TIMEOUT:-120}"
+# 非 accessory USB 模式（midi/rndis/PC 等）没有车机时只做短探测，
+# 避免等满 settle_timeout；一旦看到 accessory 属性再扩展到完整等待。
+SHORT_SETTLE_TIMEOUT="${SHORT_SETTLE_TIMEOUT:-10}"
 USB_STATE_FILE="${USB_STATE_FILE:-/sys/class/android_usb/android0/state}"
 
 CAR_GEAR_FILE="$STATE_DIR/car_gear"
@@ -92,6 +95,13 @@ is_connected_now() {
     else
         pidof "$CAR_PROC" >/dev/null 2>&1
     fi
+}
+
+usb_is_accessory() {
+    case "$1 $2" in
+        *accessory*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 # 写档位保持原 inode：Uperf 的 switchInode/inotify 监听原文件，不能 mv 换 inode。
@@ -258,8 +268,32 @@ CONNECTED=$CAR_PRESENT
 
 if [ "$CONNECTED" -eq 0 ]; then
     # 等待 CarLife 出现；连续 3 次 DISCONNECTED 才退出，避免 AOA 重新枚举时误退。
+    WAIT_LIMIT="$SETTLE_TIMEOUT"
+    SHORT_WAIT=0
+    if [ "$ACTIVE" -eq 0 ] && [ -z "$PENDING" ]; then
+        if ! usb_is_accessory "$INIT_STATE" "$INIT_CONFIG"; then
+            if [ "$SETTLE_TIMEOUT" -gt "$SHORT_SETTLE_TIMEOUT" ]; then
+                WAIT_LIMIT="$SHORT_SETTLE_TIMEOUT"
+                SHORT_WAIT=1
+                log_line "non-accessory usb, short settle=${WAIT_LIMIT}s"
+            fi
+        fi
+    fi
     DISC_COUNT=0
     while [ "$WAITED" -lt "$SETTLE_TIMEOUT" ]; do
+        if [ "$SHORT_WAIT" -eq 1 ]; then
+            CUR_STATE=$(getprop sys.usb.state 2>/dev/null)
+            CUR_CONFIG=$(getprop sys.usb.config 2>/dev/null)
+            if usb_is_accessory "$CUR_STATE" "$CUR_CONFIG"; then
+                WAIT_LIMIT="$SETTLE_TIMEOUT"
+                SHORT_WAIT=0
+                log_line "accessory property seen, extend settle wait to ${SETTLE_TIMEOUT}s"
+            fi
+        fi
+        # 短探测到达上限时再检查一次扩展，避免 accessory 恰好在边界到达时被截断。
+        if [ "$WAITED" -ge "$WAIT_LIMIT" ]; then
+            break
+        fi
         if is_connected_now; then
             if [ -r "$MODE_FILE" ]; then
                 CONNECTED=1
@@ -285,7 +319,7 @@ if [ "$CONNECTED" -eq 0 ]; then
     done
 
     if [ "$CONNECTED" -ne 1 ]; then
-        log_line "car process not found within ${SETTLE_TIMEOUT}s, exit"
+        log_line "car process not found within ${WAIT_LIMIT}s, exit"
         exit 0
     fi
 fi

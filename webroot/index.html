@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>车机自动切档</title>
+<title>车联智档</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -205,7 +205,7 @@
   <div class="wrap">
     <header>
       <div>
-        <h1 class="title">车机自动切档</h1>
+        <h1 class="title">车联智档</h1>
         <p class="subtitle">Uperf · 连接车机时自动切换，断开后恢复</p>
       </div>
       <div id="status" class="status"><span class="dot"></span><span id="statusText">检查中</span></div>
@@ -261,7 +261,7 @@
           <input id="timeoutInput" class="num-input" type="number" min="10" max="600" step="1" value="120">
           <button type="button" id="saveTimeoutBtn" class="small-btn">保存</button>
         </div>
-        <p class="note">默认 120 秒，范围 10–600；仅影响 USB 事件后等待 CarLife 进程出现的时长。</p>
+        <p class="note">默认 120 秒，范围 10–600；仅影响 accessory 车机触发的等待。PC、OTG、充电器等非 accessory 场景只做短暂探测。</p>
       </div>
       <details id="logDetails">
         <summary class="summary">查看最近事件日志</summary>

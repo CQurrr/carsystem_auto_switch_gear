@@ -1,10 +1,28 @@
 # 更新日志
 
-> 版本对应关系：GitHub Release `v1.0` 为手机内原版模块（`module.prop` 1.1.0 / versionCode 3）；`v1.1` 为优化版（同内部版本号，便于对照）；`v1.2` 起 `module.prop` 升至 1.2.0 / versionCode 4，root 管理器可识别为更新。
+> 版本对应关系：GitHub Release `v1.0` 为手机内原版模块（`module.prop` 1.1.0 / versionCode 3）；`v1.1` 为优化版（同内部版本号，便于对照）；`v1.2` 升至 1.2.0 / versionCode 4；`v1.3` 升至 1.3.0 / versionCode 5，root 管理器可识别为更新。
+
+## v1.3
+
+修复 v1.2 在非 accessory USB 模式下无车机时等待 120 秒的问题，仍不新增常驻进程。
+
+- `event.sh`
+  - 增加 `SHORT_SETTLE_TIMEOUT`（默认 10 秒）。
+  - 无 CarLife、无 `active`/`pending`，且当前 `sys.usb.state` / `sys.usb.config` 不含 `accessory` 时，只做短探测，不再等满 `settle_timeout`。
+  - 等待期间如果属性变为包含 `accessory`，立即把等待上限扩展到完整的 `settle_timeout`，避免误判 AOA 瞬态。
+  - 保留 `accessory` 车机的完整 120 秒等待、连续 3 次 USB 断开退出、CarLife 进程确认和 pending/恢复逻辑。
+  - event.log 增加 short probe / extend / 实际超时秒数记录，便于后续排查。
+- WebUI
+  - 等待时间说明明确只用于 accessory 车机；PC/OTG/充电器等非 accessory 场景只做短探测。
+- 其它
+  - `module.prop` 升至 `1.3.0` / `versionCode 5`。
+  - 本地脚本测试已验证：非 accessory 短探测退出、accessory 车机正常连接、属性从非 accessory 延迟变为 accessory 时延长等待。
+  - 尚未在手机上重新刷入做实车回归；需要再次确认车机连接/断开。
+  - 显示名改为「车联智档 (CarGear)」；内部 id 和 GitHub 仓库路径保持 `carsystem_auto_switch_gear`，兼容旧版覆盖升级。
 
 ## v1.2
 
-基于 v1.1 的下一版健壮性与诊断修复，仍保持无 App、无常驻进程。改动速览：
+基于 v1.1 的下一版健壮性与诊断修复，仍保持无 App、无常驻进程。
 
 ![v1.2.0 改动](./docs/CHANGELOG-v1.2.0.png)
 
@@ -26,6 +44,9 @@
   - `module.prop` 升至 `1.2.0` / `versionCode 4`。
   - README、VERIFICATION、CHANGELOG 同步更新。
   - 新增 `docs/FLOWCHART.md`：覆盖 init 触发、WAKE 诊断、主服务状态机、等待/连接/恢复流程、pending 状态转移、错误回退和重建机制。
+  - v1.2.0 真车连接/断开实测记录（2026-12-30）已补充到 `docs/VERIFICATION.md`；实测确认 `sys.usb.config=accessory,adb` 门铃、CarLife 进程确认、Uperf 原位切换和断开恢复。
+  - 补充 PC/USB 模式验证：默认 `mtp,adb` 不触发；`midi` 与网络共享 `rndis` 会触发主服务并在无 CarLife 时等待 120 秒（`midi` 已实测超时，`rndis` 拔线后按连续断开退出）。该问题列入 v1.3 的 accessory 值判断优化。
+  - 补充 OTG U盘与普通充电器验证：两者都不会改变 `sys.usb.state/config` 或触发模块，Uperf 保持原档位。
 
 ## v1.1
 

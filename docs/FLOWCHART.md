@@ -1,10 +1,10 @@
-# v1.2.0 详细流程图、状态机与恢复机制
+# v1.3.0 详细流程图、状态机与恢复机制
 
-> 对应模块：`carsystem_auto_switch_gear` v1.2.0（`module.prop` 1.2.0 / versionCode 4）。
+> 对应模块：`carsystem_auto_switch_gear` v1.3.0（`module.prop` 1.3.0 / versionCode 5）。
 >
 > 代码入口：[`event.sh`](../event.sh)、[`initrc/carsystem_auto_switch_gear.rc`](../initrc/carsystem_auto_switch_gear.rc)、[`webroot/index.html`](../webroot/index.html)。
 >
-> 本文件按当前源码整理。v1.2.0 已完成本地脚本模拟，但真实车机 AOA 属性触发、刷入后的双 initrc 服务注入和 Uperf 实车原位写入仍待验证。
+> 本文件按当前源码整理。v1.2.0 已完成一次真实车机连接/断开以及 PC MTP/`midi`/`rndis`、OTG U盘、普通充电器测试（2026-12-30）；v1.3.0 增加 accessory 值门控并完成本地脚本测试，真车回归待做。详见 [VERIFICATION.md](./VERIFICATION.md)。
 
 ## 术语
 
@@ -185,9 +185,13 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    S["进入等待：WAITED=0，DISC_COUNT=0"] --> A{"WAITED < SETTLE_TIMEOUT ?"}
-    A -->|否| T["event.log 记录超时；exit"]
-    A -->|是| B{"is_connected_now 成功?"}
+    S["进入等待：WAITED=0，DISC_COUNT=0"] --> L["计算 WAIT_LIMIT：accessory 或 active/pending 用完整值，否则用短探测"]
+    L --> A{"WAITED < WAIT_LIMIT ?"}
+    A -->|否| T["event.log 记录实际 WAIT_LIMIT 超时；exit"]
+    A -->|是| X{"SHORT_WAIT=1 ?"}
+    X -->|是| Y["getprop state/config；含 accessory 则 WAIT_LIMIT=SETTLE_TIMEOUT、SHORT_WAIT=0"]
+    X -->|否| B
+    Y --> B{"is_connected_now 成功?"}
     B -->|是| C{"MODE_FILE 可读?"}
     C -->|是| D["CONNECTED=1；清 pending=restore；break"]
     C -->|否| E["sleep SETTLE_INTERVAL；WAITED 累加"]
@@ -206,7 +210,8 @@ flowchart TD
 
 | 参数 | 默认 | 说明 |
 |---|---:|---|
-| `SETTLE_TIMEOUT` | 120 秒 | 可通过 WebUI 写 `settle_timeout`，合法 10–600 秒 |
+| `SETTLE_TIMEOUT` | 120 秒 | 可通过 WebUI 写 `settle_timeout`，合法 10–600 秒；用于 accessory 或 active/pending 场景 |
+| `SHORT_SETTLE_TIMEOUT` | 10 秒 | 无 CarLife、无 active/pending 且 USB 属性不含 accessory 时的短探测 |
 | `SETTLE_INTERVAL` | 2 秒 | 等待时检查 CarLife / USB 的间隔 |
 | 连续断开次数 | 3 | 只有连续 3 次读到 `DISCONNECTED` 才退出 |
 | 超时行为 | 退出 | 保留现有 `active` / `pending`，下一次触发再重建 |
@@ -216,6 +221,9 @@ flowchart TD
 - **USB 重新枚举**：车机 AOA 握手可能短暂出现 `DISCONNECTED`；必须连续 3 次才退出，避免误判。
 - **CarLife 存在但档位文件不可读**：不会计入 USB 断开次数，继续等文件可读或超时。
 - **USB 状态文件缺失**：`VALUE` 为空，不增加断开计数，最长等 `SETTLE_TIMEOUT`。
+- **非 accessory 短探测**：PC `midi` / 网络共享 `rndis` 等模式没有车机时，默认最多探测 10 秒；如果等待中看到 `accessory` 属性会立即扩展到完整等待。
+- **短探测日志**：event.log 会记录 `non-accessory usb, short settle=...` 和 `accessory property seen, extend settle wait to ...`，便于确认等待策略。
+- **短探测边界**：到达短探测上限时会再读取一次属性；如果此时才出现 `accessory`，仍会扩展到完整等待，不会在边界直接退出。
 - **超时退出**：不清 `active`/`pending`；如果此前恢复失败，保留恢复待办；后续触发继续。
 - **发现 CarLife**：若原先有 `pending=restore`，此时清掉它并进入现有/新会话处理，避免把车机连接中的档位误恢复。
 
@@ -463,7 +471,7 @@ flowchart TD
 - `sh build.sh` 打包 6 个模块文件；固定权限：`event.sh`/`uninstall.sh` 为 755，其余为 644，并固定 zip 时间戳。
 - 模块安装后必须**重启**，让 root 管理器把 `initrc/*.rc` 注入 `init.rc`；本版 `.rc` 同时定义 `carsystem_usb_event`、`carsystem_usb_wake` 两个服务。
 - 若注入未生效：检查模块 init.rc 未禁用、当前非 late-load；执行 `ksud initrc refresh` 后再次重启。
-- 版本号升到 `1.2.0` / `versionCode 4`，覆盖旧版安装时 root 管理器可识别更新。
+- 版本号升到 `1.3.0` / `versionCode 5`，覆盖旧版安装时 root 管理器可识别更新。
 
 ## 11. WebUI 流程
 
@@ -549,6 +557,7 @@ flowchart TD
 | 项目 | 默认 | 来源/说明 |
 |---|---:|---|
 | 等待 CarLife 总时长 | 120 秒 | `SETTLE_TIMEOUT`，可被 `settle_timeout` 覆盖，10–600 秒 |
+| 非 accessory 短探测 | 10 秒 | `SHORT_SETTLE_TIMEOUT`；仅无 active/pending 且无 accessory 时 |
 | 等待检查间隔 | 2 秒 | `SETTLE_INTERVAL` |
 | 连接纠偏间隔 | 2 秒 | `POLL_INTERVAL` |
 | CarLife 断开检查 | 4 秒 | `CAR_CHECK_INTERVAL` |
@@ -559,9 +568,10 @@ flowchart TD
 
 ## 14. 已知边界与未验证项
 
-- v1.2.0 **尚未在真车上完成连车验证**；尤其是 `sys.usb.state` / `sys.usb.config` 在 AOA 时是否一定触发 init 属性事件。
-- v1.2.0 新增的 `carsystem_usb_wake` 服务需要在刷入并重启后确认已被注入；`.rc` 里的两个服务都应出现在 `/metadata/vold/ksu/modules.rc`。
-- Uperf 的原地写入尚未通过 `uperf_log.txt` 实际连车确认；预期避免 `switchInode` 更换 inode 的问题。
+- v1.2.0 已完成一次真车连接/断开测试（2026-12-30）：两个服务均已注入；AOA 时 `sys.usb.config` 变为 `accessory,adb`；`uperf_log.txt` 实际出现 `Preset inode -> 'performance'` 与 `Preset inode -> 'balance'`。样例时序见 [VERIFICATION.md](./VERIFICATION.md)。
+- v1.2.0 的 PC 测试确认：默认 MTP、OTG U盘、普通充电器不触发；`midi` 与 `rndis` 会触发并在无 CarLife 时等待 120 秒。
+- v1.3.0 已增加 `SHORT_SETTLE_TIMEOUT`：非 accessory 且无 active/pending 时短探测，检测到 accessory 后扩展；本地脚本已验证。尚需刷入后做车机/PC 回归。
+- 仍需验证不同车机、USB 调试关闭（可能是 `accessory` 而非 `accessory,adb`）、没有 CarLife / CarLife 启动很晚、写失败 pending 和重复插拔等场景。
 - CarLife 进程如果在恢复成功后立刻再次出现，而没有新的 USB 属性触发，模块不会常驻轮询；需要下一次事件触发。
 - 如果车机组件启动超过 `settle_timeout`，本次触发会错过；可增大等待时间或重新插拔触发。
 - 模块不处理 CarLink、无线 CarPlay、蓝牙；仅针对有线 CarLife+ 的 `com.baidu.carlife.oppo`。
